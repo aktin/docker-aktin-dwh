@@ -441,7 +441,7 @@ build_docker_images() {
       local versioned_tag
       versioned_tag="$(docker compose -f compose.dev.yml config --images | grep "^${IMAGE_NAMESPACE}-${service}:")"
       local latest_tag="${IMAGE_NAMESPACE}-${service}:latest"
-      docker tag "${versioned_tag}" "${latest_tag}"e
+      docker tag "${versioned_tag}" "${latest_tag}"
     done
   fi
 

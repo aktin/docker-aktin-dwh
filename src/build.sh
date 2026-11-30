@@ -218,12 +218,7 @@ prepare_postgresql_docker(){
   }
 
   generate_i2b2_updates_sql() {
-    {
-      for script in "${sql_target_dir}"/update[0-9]*.sql; do
-        cat "${script}"
-        printf '\n\n'
-      done
-    } > "${sql_target_dir}/i2b2_updates.sql"
+    cat "${sql_target_dir}"/update[0-9]*.sql > "${sql_target_dir}/i2b2_updates.sql"
   }
 
   generate_init_sql() {

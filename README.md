@@ -57,6 +57,36 @@ cd /opt/docker-deploy/aktin2
 docker compose up -d
 ```
 
+### Upgrading from PostgreSQL 14
+
+Releases up to database image revision `docker1` run PostgreSQL 14 and mount the volume `pg_data` at `/var/lib/postgresql/data`. Newer releases run PostgreSQL 18 and mount the same volume at `/var/lib/postgresql`. The database container migrates the volume automatically on its first start with the new `compose.yml`:
+
+1. It moves the PostgreSQL 14 cluster inside the volume to `14/docker`. This cluster is not changed afterwards and serves as the rollback.
+2. It creates a PostgreSQL 18 cluster and copies all databases, roles and passwords into it with `pg_dumpall`. Only then is the new cluster moved to `18/docker`. If the container stops during the migration, the migration starts over on the next start.
+
+Before you upgrade:
+* The volume needs free disk space of about the size of the database, because the old cluster stays until you remove it. The container checks this before it changes anything.
+* The migration takes from a few minutes to over an hour, depending on the size of the database. `docker compose up -d` waits until the database is healthy. Follow the progress with `docker compose logs -f database`. If the migration takes longer than one hour, `docker compose up -d` reports the database as unhealthy. Run it again once the migration has finished.
+* Do not set `DATABASE_CONTAINER_VERSION` to an image with PostgreSQL 14 together with the new `compose.yml`. That image would create an empty database in the volume.
+
+The logs of the migration stay in the volume in `18/migration-logs`.
+
+Once the DWH works with PostgreSQL 18, free the disk space of the old cluster:
+```bash
+docker compose run --rm database remove-pg14
+```
+
+#### Rollback
+Until you ran `remove-pg14`, you can go back to PostgreSQL 14. Data written since the migration is lost in PostgreSQL 14, it stays only in the PostgreSQL 18 cluster, which the rollback renames to `18/docker.rolled-back`.
+```bash
+docker compose down
+docker compose run --rm database rollback-pg14
+```
+
+Then replace `compose.yml` with the one of the previous release. All released versions are in the [history of the branch `generated`](https://github.com/aktin/docker-aktin-dwh/commits/generated/compose.yml). Start it with `docker compose up -d`. Starting the new `compose.yml` again migrates the volume again.
+
+If the PostgreSQL 18 container crashed and did not stop cleanly, the rollback refuses to run. Make sure the database container is stopped and run it with `docker compose run --rm -e PG_ROLLBACK_FORCE=true database rollback-pg14`.
+
 ### Verification of Container Images
 Every Docker image is published with a build provenance attestation (SLSA) and an SBOM attestation (CycloneDX). Both are signed and stored at GitHub. You can check that what you run matches what we built:
 
@@ -188,7 +218,7 @@ echo "BROKER_API_KEY=<your-api-key>" > .env
 docker compose -f compose.dev.yml up -d
 ```
 
-`compose.dev.yml` starts WildFly in development mode (`DEV_MODE=true`). In development mode WildFly uses a customized configuration file with logging of CDA imports and rscript executions and needs `BROKER_API_KEY`. The database starts in development mode only when `.env` holds `DEV_MODE=true`. It then uses a separate test cluster with test patients and leaves the data volume untouched. The test cluster lives inside the container, not in a volume, and is lost when the container is recreated. In development mode WildFly connects to the AKTIN test broker, and `compose.dev.yml` mounts `debug/cda` and `debug/report-temp` from the build folder into WildFly.
+`compose.dev.yml` starts WildFly in development mode (`DEV_MODE=true`). In development mode WildFly uses a customized configuration file with logging of CDA imports and rscript executions and needs `BROKER_API_KEY`. The database starts in development mode only when `.env` holds `DEV_MODE=true`. It then uses a separate test cluster with test patients and leaves the data volume untouched. The test cluster lives inside the container in `/var/lib/postgresql-test`, not in a volume, and is lost when the container is recreated. In development mode WildFly connects to the AKTIN test broker, and `compose.dev.yml` mounts `debug/cda` and `debug/report-temp` from the build folder into WildFly.
 
 ## Commits and releases
 
@@ -228,7 +258,7 @@ The shared data file guard allows `src/resources/database/` in this repository b
 
 * Image: `notaufnahme-dwh-database`
 * Provides preconfigured database environment for i2b2 and AKTIN
-* Volume mounted at `/var/lib/postgresql/data`
+* Volume mounted at `/var/lib/postgresql`, the cluster lives in `18/docker` inside it
 
 ### WildFly Application Server (wildfly)
 

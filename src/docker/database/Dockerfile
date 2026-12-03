@@ -19,8 +19,16 @@ LABEL org.opencontainers.image.created=${BUILD_TIME} \
     org.opencontainers.image.description="PostgreSQL database with i2b2/AKTIN schema" \
     org.opencontainers.image.base.digest="__BASE_DIGEST__"
 
+# PostgreSQL __POSTGRESQL_LEGACY_VERSION__ is only installed to migrate volumes of older releases (see migrate.sh).
+# It can be removed once all installations run PostgreSQL __POSTGRESQL_VERSION__.
+ENV PG_LEGACY_MAJOR=__POSTGRESQL_LEGACY_VERSION__
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends "postgresql-${PG_LEGACY_MAJOR}" \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY ./sql/init.sql /docker-entrypoint-initdb.d/init.sql
 COPY ./sql/update[0-9]*.sql /updates/
+COPY ./migrate.sh /usr/local/lib/aktin/migrate.sh
 COPY ./entrypoint.sh /entrypoint.sh
 COPY ./sql/i2b2_test_fixture.sql /usr/local/share/aktin/i2b2_test_fixture.sql
 # zz- prefix: initdb.d scripts run in alphabetical order, the fixture needs the i2b2 schema from init.sql first.

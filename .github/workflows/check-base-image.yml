@@ -45,7 +45,7 @@ jobs:
             base="${base/__${key}__/${!key}}"
           done
           current_digest="$(docker buildx imagetools inspect "docker.io/library/${base}" --format '{{.Manifest.Digest}}')"
-          built_digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{index .Image.Config.Labels "org.opencontainers.image.base.digest"}}')"
+          built_digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{index .Image.Config.Labels "org.opencontainers.image.base.digest"}}' || true)"
           echo "${base} is ${current_digest}, ${IMAGE} was built on ${built_digest:-<no label>}"
           if [[ "$current_digest" != "$built_digest" ]]; then
             echo "update=true" >> "$GITHUB_OUTPUT"

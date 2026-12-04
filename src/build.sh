@@ -407,7 +407,7 @@ build_docker_images() {
   else
     BUILD_ARGS=""
   fi
-  BUILD_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ") docker compose -f compose.dev.yml build --pull ${BUILD_ARGS} "${SERVICES[@]}"
+  BUILDX_NO_DEFAULT_ATTESTATIONS=1 BUILD_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ") docker compose -f compose.dev.yml build --pull ${BUILD_ARGS} "${SERVICES[@]}"
 
   # Create latest tagged images if requested
   if [ "${CREATE_LATEST}" = true ]; then

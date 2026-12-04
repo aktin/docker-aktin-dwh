@@ -4,28 +4,37 @@ on:
   schedule:
     - cron: "0 1 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild all three images without checking their base images'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   check-database:
+    if: ${{ !inputs.force }}
     uses: ./.github/workflows/check-base-image.yml
     with:
       image: database
 
   check-wildfly:
+    if: ${{ !inputs.force }}
     uses: ./.github/workflows/check-base-image.yml
     with:
       image: wildfly
 
   check-httpd:
+    if: ${{ !inputs.force }}
     uses: ./.github/workflows/check-base-image.yml
     with:
       image: httpd
 
   gate:
     needs: [ check-database, check-wildfly, check-httpd ]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     outputs:
       any_update: ${{ steps.eval.outputs.any_update }}
@@ -38,13 +47,14 @@ jobs:
           DATABASE: ${{ needs.check-database.outputs.update }}
           WILDFLY: ${{ needs.check-wildfly.outputs.update }}
           HTTPD: ${{ needs.check-httpd.outputs.update }}
+          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           build_args=""
           images=()
           for service in database wildfly httpd; do
             update="${service^^}"
-            if [[ "${!update}" == "true" ]]; then
+            if [[ "$FORCE" == "true" || "${!update}" == "true" ]]; then
               build_args+=" --service ${service}"
               images+=("\"ghcr.io/aktin/notaufnahme-dwh-${service}\"")
             fi
@@ -62,7 +72,7 @@ jobs:
   # stops after the checks.
   images:
     needs: gate
-    if: ${{ needs.gate.outputs.any_update == 'true' && github.ref == 'refs/heads/main' }}
+    if: ${{ !failure() && !cancelled() && needs.gate.outputs.any_update == 'true' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
       packages: write

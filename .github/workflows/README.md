@@ -53,7 +53,7 @@ Branch ruleset `dev` on `dev`: pull request required with squash merge only, 1 a
 
 Approvals come from people. GitHub Actions cannot create or approve pull requests, auto-merge is off, and no app or bot is on the bypass list. Organisation admins can bypass every rule. Other branches have no rules.
 
-The repository settings add to the rulesets. Only collaborators can open pull requests. Workflows on a pull request from a fork wait for an approval when the author is an external contributor. The head branch is deleted after a merge. Secret scanning with push protection is on, so GitHub blocks a push in which it finds a secret. The workflow token can only read by default, a job that needs more lists its permissions in the workflow file. CodeQL default setup is off, so `scan-codeql.yml` is the only CodeQL scan. The packages `notaufnahme-dwh-*` list `docker-aktin-dwh` with the role Admin under Manage Actions access, so the workflows can delete untagged versions.
+The repository settings add to the rulesets. Only collaborators can open pull requests. Workflows on a pull request from a fork wait for an approval when the author is an external contributor. The head branch is deleted after a merge. Secret scanning with push protection is on, so GitHub blocks a push in which it finds a secret. The workflow token can only read by default, a job that needs more lists its permissions in the workflow file. CodeQL default setup is off, so `scan-codeql.yml` is the only CodeQL scan.
 
 ## Gates on tags `v*`
 

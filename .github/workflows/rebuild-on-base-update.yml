@@ -4,33 +4,43 @@ on:
   schedule:
     - cron: "0 1 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild all three images without checking their base images'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   check-database:
+    if: ${{ !inputs.force }}
     uses: ./.github/workflows/check-base-image.yml
     with:
       image: database
 
   check-wildfly:
+    if: ${{ !inputs.force }}
     uses: ./.github/workflows/check-base-image.yml
     with:
       image: wildfly
 
   check-httpd:
+    if: ${{ !inputs.force }}
     uses: ./.github/workflows/check-base-image.yml
     with:
       image: httpd
 
   check-meld:
+    if: ${{ !inputs.force }}
     uses: ./.github/workflows/check-base-image.yml
     with:
       image: meld
 
   gate:
     needs: [ check-database, check-wildfly, check-httpd, check-meld ]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     outputs:
       any_update: ${{ steps.eval.outputs.any_update }}
@@ -44,13 +54,14 @@ jobs:
           WILDFLY: ${{ needs.check-wildfly.outputs.update }}
           HTTPD: ${{ needs.check-httpd.outputs.update }}
           MELD: ${{ needs.check-meld.outputs.update }}
+          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           build_args=""
           images=()
           for service in database wildfly httpd meld; do
             update="${service^^}"
-            if [[ "${!update}" == "true" ]]; then
+            if [[ "$FORCE" == "true" || "${!update}" == "true" ]]; then
               build_args+=" --service ${service}"
               images+=("\"ghcr.io/aktin/notaufnahme-dwh-${service}\"")
             fi
@@ -68,7 +79,7 @@ jobs:
   # stops after the checks.
   images:
     needs: gate
-    if: ${{ needs.gate.outputs.any_update == 'true' && github.ref == 'refs/heads/main' }}
+    if: ${{ !failure() && !cancelled() && needs.gate.outputs.any_update == 'true' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
       packages: write
@@ -77,10 +88,9 @@ jobs:
     uses: aktin/aktin-github-scripts/.github/workflows/build-publish-image.yml@main
     with:
       build-command: |
-        export JAVA_HOME="$JAVA_HOME_21_X64"
+        export JAVA_HOME="$JAVA_HOME_11_X64"
         export PATH="$JAVA_HOME/bin:$PATH"
         ./src/build.sh --create-latest ${{ needs.gate.outputs.build_args }}
       images: ${{ needs.gate.outputs.images }}
-      delete-untagged: true
       cache-path: src/downloads/
       cache-key-files: src/resources/versions

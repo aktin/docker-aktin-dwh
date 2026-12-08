@@ -361,6 +361,7 @@ prepare_docker_compose() {
     sed -i '/BROKER_API_KEY:/d' "${prod_compose}"
     # Sites follow the moving tag of the DWH version, so they get the nightly rebuilds with security updates of the base images
     sed -i 's/\(_CONTAINER_VERSION:-[^}]*\)-docker[0-9]\+}/\1-latest}/' "${prod_compose}"
+    sed -i 's/^\( *\)restart: unless-stopped$/&\n\1pull_policy: always/' "${prod_compose}"
   }
 
   create_dev_compose

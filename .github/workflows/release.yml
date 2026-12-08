@@ -12,10 +12,60 @@ jobs:
   verify:
     uses: aktin/aktin-github-scripts/.github/workflows/verify-common.yml@main
 
-  # Builds the three images with src/build.sh, pushes and attests them
-  # and hands compose.yml and the image SBOMs to the release.
-  images:
+  # Collects the images whose version tag from src/resources/versions is not
+  # in the registry yet. A release raises the revision of some images only,
+  # and an existing version tag is never pushed again.
+  new-images:
     needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      images: ${{ steps.collect.outputs.images }}
+      build_args: ${{ steps.collect.outputs.build_args }}
+    steps:
+      - name: Checkout versions file
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: src/resources/versions
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Collect the images with a new version tag
+        id: collect
+        run: |
+          set -euo pipefail
+          . src/resources/versions
+          build_args=""
+          images=()
+          for service in database wildfly httpd; do
+            revision="${service^^}_CONTAINER_REVISION"
+            image="ghcr.io/aktin/notaufnahme-dwh-${service}"
+            tag="${DWH_GITHUB_TAG}-docker${!revision}"
+            if docker buildx imagetools inspect "${image}:${tag}" > /dev/null 2>&1; then
+              echo "${image}:${tag} is already released, skipping it"
+            else
+              build_args+=" --service ${service}"
+              images+=("\"${image}\"")
+            fi
+          done
+          if [[ ${#images[@]} -eq 0 ]]; then
+            echo "::error::Every version tag in src/resources/versions is already released, raise a revision or the DWH version"
+            exit 1
+          fi
+          echo "build_args=${build_args}" >> "$GITHUB_OUTPUT"
+          echo "images=[$(IFS=,; echo "${images[*]}")]" >> "$GITHUB_OUTPUT"
+
+  # Builds the new images with src/build.sh, pushes and attests them under
+  # their version tag and hands compose.yml and the image SBOMs to the release.
+  images:
+    needs: new-images
     permissions:
       contents: read
       packages: write
@@ -26,19 +76,43 @@ jobs:
       build-command: |
         export JAVA_HOME="$JAVA_HOME_11_X64"
         export PATH="$JAVA_HOME/bin:$PATH"
-        ./src/build.sh --create-latest
+        ./src/build.sh ${{ needs.new-images.outputs.build_args }}
+      images: ${{ needs.new-images.outputs.images }}
+      upload-release-files: src/build/compose.yml
+      cache-path: src/downloads/
+      cache-key-files: src/resources/versions
+
+  moving-tag:
+    uses: ./.github/workflows/read-moving-tag.yml
+
+  # Builds all three images again and pushes them under the moving tag the
+  # compose.yml refers to, so the sites get the release right away. The image
+  # the moving tag pointed to before is deleted if no tag points to it any more.
+  moving:
+    needs: [ images, moving-tag ]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: aktin/aktin-github-scripts/.github/workflows/build-publish-moving-image.yml@main
+    with:
+      build-command: |
+        export JAVA_HOME="$JAVA_HOME_11_X64"
+        export PATH="$JAVA_HOME/bin:$PATH"
+        ./src/build.sh
       images: >-
         ["ghcr.io/aktin/notaufnahme-dwh-database",
         "ghcr.io/aktin/notaufnahme-dwh-wildfly",
         "ghcr.io/aktin/notaufnahme-dwh-httpd"]
-      upload-release-files: src/build/compose.yml
+      moving-tags: ${{ needs.moving-tag.outputs.tag }}
       cache-path: src/downloads/
       cache-key-files: src/resources/versions
 
   # The branch generated holds only compose.yml, one commit per release,
   # so its history shows what changed between releases.
   compose-commit:
-    needs: images
+    needs: [ images, moving ]
     runs-on: ubuntu-latest
     permissions:
       contents: write

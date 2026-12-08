@@ -162,7 +162,6 @@ The build script accepts the following arguments:
 * `--cleanup`: Remove build files and downloads after image creation
 * `--force-rebuild`: Build the images without the Docker build cache
 * `--use-main-branch`: Download the main branch of the AKTIN packages `debian-i2b2-pkg` and `debian-dwh-pkg` instead of the versions set in `src/resources/versions`
-* `--create-latest`: Also tag the built images as `latest`
 * `--service <name>`: Build only this image (`database`, `wildfly` or `httpd`), repeatable. Without it all three are built
 * `--help`: Print the list of arguments
 
@@ -202,7 +201,7 @@ Allowed types are `feat fix docs style refactor perf test chore`. The subject st
 
 A release is a tag `v*` on `main`. The tag starts the release workflow, which is described in [.github/workflows/README.md](.github/workflows/README.md#workflows). It publishes the three images and a GitHub Release with the release notes, the generated `compose.yml` and one SBOM file per image. The same `compose.yml` is committed to the branch `generated`, one commit per release that changes it, so its [history](https://github.com/aktin/docker-aktin-dwh/commits/generated/compose.yml) shows what changed between releases.
 
-The tags of the images do not come from the git tag. `src/build.sh` reads them from `src/resources/versions`: the value of `DWH_GITHUB_TAG`, then `-docker`, then the revision of the image, for example `1.7rc1-1-docker1`.
+The tags of the images do not come from the git tag. `src/build.sh` reads them from `src/resources/versions`: the value of `DWH_GITHUB_TAG`, then `-docker`, then the revision of the image, for example `1.7rc1-1-docker1`. The generated `compose.yml` refers to the moving tag `X.Y-latest`, for example `1.8-latest`, instead of the version tag.
 
 ## Checks and gates
 
@@ -250,7 +249,7 @@ These variables can be defined in a `.env` file and are used throughout `compose
 - `DB_PORT`: Port to reach PostgreSQL (default: `5432`)
 - `TZ`: Time zone of the WildFly container (default: `Europe/Berlin`)
 - `LANG` and `LC_ALL`: Locale of the WildFly container (default: `de_DE.UTF-8`). A value that is set in your shell wins over the `.env` file, and most shells set `LANG`
-- `DATABASE_CONTAINER_VERSION`, `WILDFLY_CONTAINER_VERSION` and `HTTPD_CONTAINER_VERSION`: Tag of the database, WildFly and httpd image (default: the tag of the release the `compose.yml` belongs to)
+- `DATABASE_CONTAINER_VERSION`, `WILDFLY_CONTAINER_VERSION` and `HTTPD_CONTAINER_VERSION`: Tag of the database, WildFly and httpd image (default: the moving tag `X.Y-latest` of the DWH version the `compose.yml` belongs to). Set a version tag like `1.8-docker2` to pin an image or to roll it back
 - `DEV_MODE`: Enables WildFly and Database dev mode (default: `false`). Use it with `compose.dev.yml` only, see [For Developers](#for-developers)
 - `BROKER_API_KEY`: API key for the AKTIN test broker. Only `compose.dev.yml` reads it. Required when WildFly runs with `DEV_MODE=true`
 

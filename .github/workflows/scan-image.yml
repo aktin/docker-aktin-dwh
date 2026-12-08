@@ -9,13 +9,18 @@ permissions:
   contents: read
 
 jobs:
+  moving-tag:
+    uses: ./.github/workflows/read-moving-tag.yml
+
+  # Scans the images behind the moving tag, which the sites run
   scan:
+    needs: moving-tag
     permissions:
       contents: read
       security-events: write
     uses: aktin/aktin-github-scripts/.github/workflows/scan-image.yml@main
     with:
       images: >-
-        ["ghcr.io/aktin/notaufnahme-dwh-database:latest",
-        "ghcr.io/aktin/notaufnahme-dwh-wildfly:latest",
-        "ghcr.io/aktin/notaufnahme-dwh-httpd:latest"]
+        ["ghcr.io/aktin/notaufnahme-dwh-database:${{ needs.moving-tag.outputs.tag }}",
+        "ghcr.io/aktin/notaufnahme-dwh-wildfly:${{ needs.moving-tag.outputs.tag }}",
+        "ghcr.io/aktin/notaufnahme-dwh-httpd:${{ needs.moving-tag.outputs.tag }}"]

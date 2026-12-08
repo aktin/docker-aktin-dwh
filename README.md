@@ -251,7 +251,7 @@ These variables can be defined in a `.env` file and are used throughout `compose
 - `DB_PORT`: Port to reach PostgreSQL (default: `5432`)
 - `TZ`: Time zone of the WildFly container (default: `Europe/Berlin`)
 - `LANG` and `LC_ALL`: Locale of the WildFly container (default: `de_DE.UTF-8`). A value that is set in your shell wins over the `.env` file, and most shells set `LANG`
-- `DATABASE_CONTAINER_VERSION`, `WILDFLY_CONTAINER_VERSION` and `HTTPD_CONTAINER_VERSION`: Tag of the database, WildFly and httpd image (default: the security update tag `X.Y-latest`, the current release of the DWH version the `compose.yml` belongs to with the latest security updates). Set a release tag like `1.8-docker2` to stay exactly on a release or to roll back
+- `DATABASE_CONTAINER_VERSION`, `WILDFLY_CONTAINER_VERSION` and `HTTPD_CONTAINER_VERSION`: Tag of the database, WildFly and httpd image (default: the security update tag `X.Y-latest`, the current release of the DWH version the `compose.yml` belongs to with the latest security updates). Set a release tag like `1.8-docker2` to stay exactly on a release or to roll back. Set `dev` on all three to join the test channel and receive the state of the branch `dev` before it is released. The `compose.yml` stays the one of the last release
 - `DEV_MODE`: Enables WildFly and Database dev mode (default: `false`). Use it with `compose.dev.yml` only, see [For Developers](#for-developers)
 - `BROKER_API_KEY`: API key for the AKTIN test broker. Only `compose.dev.yml` reads it. Required when WildFly runs with `DEV_MODE=true`
 

@@ -46,7 +46,16 @@ jobs:
             base="${base/__${key}__/${!key}}"
           done
           current_digest="$(docker buildx imagetools inspect "docker.io/library/${base}" --format '{{.Manifest.Digest}}')"
-          built_digest="$(docker buildx imagetools inspect "$image" --format '{{index .Image.Config.Labels "org.opencontainers.image.base.digest"}}')"
+          # Between a raise of DWH_GITHUB_TAG and its release the moving tag does not exist yet, nothing is rebuilt then
+          if ! built_digest="$(docker buildx imagetools inspect "$image" --format '{{index .Image.Config.Labels "org.opencontainers.image.base.digest"}}' 2>&1)"; then
+            if grep -qiE 'not found|MANIFEST_UNKNOWN' <<< "$built_digest"; then
+              echo "::notice::${image} does not exist yet, the release of ${DWH_GITHUB_TAG} creates it"
+              echo "update=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Could not inspect ${image}: ${built_digest}"
+            exit 1
+          fi
           echo "${base} is ${current_digest}, ${image} was built on ${built_digest:-<no label>}"
           if [[ "$current_digest" != "$built_digest" ]]; then
             echo "update=true" >> "$GITHUB_OUTPUT"

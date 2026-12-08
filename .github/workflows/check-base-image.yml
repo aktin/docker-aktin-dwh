@@ -9,7 +9,7 @@ on:
         type: string
     outputs:
       update:
-        description: "True if the published image was built on an older base digest"
+        description: "True if the published image of the moving tag was built on an older base digest"
         value: ${{ jobs.check.outputs.update }}
 
 permissions:
@@ -34,19 +34,29 @@ jobs:
         id: check
         env:
           DOCKERFILE: src/docker/${{ inputs.image }}/Dockerfile
-          IMAGE: ghcr.io/aktin/notaufnahme-dwh-${{ inputs.image }}:latest
+          IMAGE: ghcr.io/aktin/notaufnahme-dwh-${{ inputs.image }}
         run: |
           set -euo pipefail
           # The FROM line names the base image, its version placeholder is resolved from the versions file
           . src/resources/versions
+          image="${IMAGE}:${DWH_GITHUB_TAG}-latest"
           base="$(awk '$1 == "FROM" { print $2; exit }' "$DOCKERFILE")"
           while [[ "$base" =~ __([A-Z0-9_]+)__ ]]; do
             key="${BASH_REMATCH[1]}"
             base="${base/__${key}__/${!key}}"
           done
           current_digest="$(docker buildx imagetools inspect "docker.io/library/${base}" --format '{{.Manifest.Digest}}')"
-          built_digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{index .Image.Config.Labels "org.opencontainers.image.base.digest"}}')"
-          echo "${base} is ${current_digest}, ${IMAGE} was built on ${built_digest:-<no label>}"
+          # Between a raise of DWH_GITHUB_TAG and its release the moving tag does not exist yet, nothing is rebuilt then
+          if ! built_digest="$(docker buildx imagetools inspect "$image" --format '{{index .Image.Config.Labels "org.opencontainers.image.base.digest"}}' 2>&1)"; then
+            if grep -qiE 'not found|MANIFEST_UNKNOWN' <<< "$built_digest"; then
+              echo "::notice::${image} does not exist yet, the release of ${DWH_GITHUB_TAG} creates it"
+              echo "update=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Could not inspect ${image}: ${built_digest}"
+            exit 1
+          fi
+          echo "${base} is ${current_digest}, ${image} was built on ${built_digest:-<no label>}"
           if [[ "$current_digest" != "$built_digest" ]]; then
             echo "update=true" >> "$GITHUB_OUTPUT"
           else

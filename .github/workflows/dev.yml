@@ -8,10 +8,9 @@ permissions:
   contents: read
 
 jobs:
-  # Builds the three images from the main branches of the AKTIN packages and
-  # pushes them under the moving tag dev for the test sites. The image dev
-  # pointed to before is deleted if no tag points to it any more. No cache,
-  # the cached downloads of the main branches would never be renewed.
+  # Builds the three images with src/build.sh and pushes them under the
+  # moving tag dev for the test sites. The image dev pointed to before is
+  # deleted if no tag points to it any more.
   images:
     permissions:
       contents: read
@@ -23,9 +22,11 @@ jobs:
       build-command: |
         export JAVA_HOME="$JAVA_HOME_11_X64"
         export PATH="$JAVA_HOME/bin:$PATH"
-        ./src/build.sh --use-main-branch
+        ./src/build.sh
       images: >-
         ["ghcr.io/aktin/notaufnahme-dwh-database",
         "ghcr.io/aktin/notaufnahme-dwh-wildfly",
         "ghcr.io/aktin/notaufnahme-dwh-httpd"]
       moving-tags: dev
+      cache-path: src/downloads/
+      cache-key-files: src/resources/versions

@@ -141,7 +141,7 @@ gh attestation verify oci://ghcr.io/aktin/notaufnahme-dwh-<service>@<digest> \
 # {"bomFormat":"CycloneDX","components":[...],...}
 ```
 
-The SBOM files attached to a GitHub Release describe the images built for that release. After a nightly rebuild the image behind the tag is a different one, its SBOM comes from the command above.
+The SBOM files attached to a GitHub Release describe the release images. Right after a release `X.Y-latest` points to the same images. A rebuild with security updates of the base images gets its own SBOM, which the command above returns.
 
 ## For Developers
 If you want to build the containers yourself or contribute to development:
@@ -162,7 +162,6 @@ The build script accepts the following arguments:
 * `--cleanup`: Remove build files and downloads after image creation
 * `--force-rebuild`: Build the images without the Docker build cache
 * `--use-main-branch`: Download the main branch of the AKTIN packages `debian-i2b2-pkg` and `debian-dwh-pkg` instead of the versions set in `src/resources/versions`
-* `--create-latest`: Also tag the built images as `latest`
 * `--service <name>`: Build only this image (`database`, `wildfly` or `httpd`), repeatable. Without it all three are built
 * `--help`: Print the list of arguments
 
@@ -200,9 +199,11 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org), enfo
 
 Allowed types are `feat fix docs style refactor perf test chore`. The subject starts lowercase, has no trailing period, and every line of the message stays at most 100 characters. Pull requests into `dev` are squash merged, so one conventional subject per PR lands on `dev`. `dev` is merged into `main` with a merge commit.
 
-A release is a tag `v*` on `main`. The tag starts the release workflow, which is described in [.github/workflows/README.md](.github/workflows/README.md#workflows). It publishes the three images and a GitHub Release with the release notes, the generated `compose.yml` and one SBOM file per image. The same `compose.yml` is committed to the branch `generated`, one commit per release that changes it, so its [history](https://github.com/aktin/docker-aktin-dwh/commits/generated/compose.yml) shows what changed between releases.
+A release is a tag `v*` on `main`. The tag starts the release workflow, which is described in [.github/workflows/README.md](.github/workflows/README.md#workflows). It publishes the images with a new revision under their release tag and a GitHub Release with the release notes, the generated `compose.yml` and one SBOM file per new image. Then it points the security update tag `X.Y-latest` of all three images to their release tags. The same `compose.yml` is committed to the branch `generated`, one commit per release that changes it, so its [history](https://github.com/aktin/docker-aktin-dwh/commits/generated/compose.yml) shows what changed between releases.
 
-The tags of the images do not come from the git tag. `src/build.sh` reads them from `src/resources/versions`: the value of `DWH_GITHUB_TAG`, then `-docker`, then the revision of the image, for example `1.7rc1-1-docker1`.
+Each image of a release has a release tag. It does not come from the git tag. `src/build.sh` reads it from `src/resources/versions`: the value of `DWH_GITHUB_TAG`, then `-docker`, then the revision of the image, for example `1.8-docker2`. The release tag is the release itself: it is pushed once, never changes, carries the attestations and SBOM of the release and is what a site pins.
+
+On top of the release, the security update tag `X.Y-latest`, for example `1.8-latest`, delivers updates of the base images. Right after a release it points to the release images. When a base image gets an update, the nightly rebuild builds the same release again on the new base image and moves `X.Y-latest` to it. The generated `compose.yml` refers to `X.Y-latest`, so a site runs the current release with the latest security updates. The tag `dev` follows the branch `dev` for test sites.
 
 ## Checks and gates
 
@@ -250,7 +251,7 @@ These variables can be defined in a `.env` file and are used throughout `compose
 - `DB_PORT`: Port to reach PostgreSQL (default: `5432`)
 - `TZ`: Time zone of the WildFly container (default: `Europe/Berlin`)
 - `LANG` and `LC_ALL`: Locale of the WildFly container (default: `de_DE.UTF-8`). A value that is set in your shell wins over the `.env` file, and most shells set `LANG`
-- `DATABASE_CONTAINER_VERSION`, `WILDFLY_CONTAINER_VERSION` and `HTTPD_CONTAINER_VERSION`: Tag of the database, WildFly and httpd image (default: the tag of the release the `compose.yml` belongs to)
+- `DATABASE_CONTAINER_VERSION`, `WILDFLY_CONTAINER_VERSION` and `HTTPD_CONTAINER_VERSION`: Tag of the database, WildFly and httpd image (default: the security update tag `X.Y-latest`, the current release of the DWH version the `compose.yml` belongs to with the latest security updates). Set a release tag like `1.8-docker2` to stay exactly on a release or to roll back
 - `DEV_MODE`: Enables WildFly and Database dev mode (default: `false`). Use it with `compose.dev.yml` only, see [For Developers](#for-developers)
 - `BROKER_API_KEY`: API key for the AKTIN test broker. Only `compose.dev.yml` reads it. Required when WildFly runs with `DEV_MODE=true`
 

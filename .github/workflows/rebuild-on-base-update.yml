@@ -40,7 +40,21 @@ jobs:
       any_update: ${{ steps.eval.outputs.any_update }}
       build_args: ${{ steps.eval.outputs.build_args }}
       images: ${{ steps.eval.outputs.images }}
+      moving: ${{ steps.moving.outputs.moving }}
     steps:
+      - name: Checkout versions file
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: src/resources/versions
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+      - name: Read the moving tag
+        id: moving
+        run: |
+          set -euo pipefail
+          . src/resources/versions
+          echo "moving=${DWH_GITHUB_TAG}-latest" >> "$GITHUB_OUTPUT"
       - name: Collect the images whose base container changed
         id: eval
         env:
@@ -67,9 +81,11 @@ jobs:
           echo "build_args=${build_args}" >> "$GITHUB_OUTPUT"
           echo "images=[$(IFS=,; echo "${images[*]}")]" >> "$GITHUB_OUTPUT"
 
-  # Rebuilds the images whose base container changed with src/build.sh, pushes
-  # and attests them. Runs on main only, a manual start on another branch
-  # stops after the checks.
+  # Rebuilds the images whose base container changed with src/build.sh and
+  # pushes them under the moving tag only, so a released version is never
+  # overwritten. The image the moving tag pointed to before is deleted if no
+  # tag points to it any more. Runs on main only, a manual start on another
+  # branch stops after the checks.
   images:
     needs: gate
     if: ${{ !failure() && !cancelled() && needs.gate.outputs.any_update == 'true' && github.ref == 'refs/heads/main' }}
@@ -78,12 +94,13 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: aktin/aktin-github-scripts/.github/workflows/build-publish-image.yml@main
+    uses: aktin/aktin-github-scripts/.github/workflows/build-publish-moving-image.yml@main
     with:
       build-command: |
         export JAVA_HOME="$JAVA_HOME_11_X64"
         export PATH="$JAVA_HOME/bin:$PATH"
-        ./src/build.sh --create-latest ${{ needs.gate.outputs.build_args }}
+        ./src/build.sh ${{ needs.gate.outputs.build_args }}
       images: ${{ needs.gate.outputs.images }}
+      moving-tags: ${{ needs.gate.outputs.moving }}
       cache-path: src/downloads/
       cache-key-files: src/resources/versions

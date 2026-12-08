@@ -93,17 +93,44 @@ jobs:
     uses: ./.github/workflows/read-moving-tag.yml
 
   # Points the moving tag the compose.yml refers to to the version tags of
-  # all three images, without a new build, so the sites get the release right
-  # away with the attested images. The image the moving tag pointed to before
-  # is deleted if no tag points to it any more.
+  # all three images in the registry, without a new build, so the sites get
+  # the release right away with the attested images. The image the moving tag
+  # pointed to before is deleted if no tag points to it any more. The images
+  # are single manifests (see src/build.sh), so there are no child manifests.
   promote:
     needs: [ new-images, images, moving-tag ]
+    runs-on: ubuntu-latest
     permissions:
       packages: write
-    uses: aktin/aktin-github-scripts/.github/workflows/promote-image.yml@main
-    with:
-      sources: ${{ needs.new-images.outputs.sources }}
-      moving-tags: ${{ needs.moving-tag.outputs.tag }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Point the moving tag to the release images
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCES: ${{ needs.new-images.outputs.sources }}
+          MOVING_TAG: ${{ needs.moving-tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          while read -r source; do
+            image="${source%:*}"
+            target="${image}:${MOVING_TAG}"
+            previous="$(docker buildx imagetools inspect "$target" --format '{{.Manifest.Digest}}' 2> /dev/null || true)"
+            # Without --prefer-index=false the image manifest is wrapped in a new index with another digest
+            docker buildx imagetools create --prefer-index=false --tag "$target" "$source"
+            if [[ -z "$previous" ]]; then
+              continue
+            fi
+            api="orgs/aktin/packages/container/${image##*/}/versions"
+            version="$(gh api --paginate "$api" --jq ".[] | select(.name == \"${previous}\") | {id, tags: .metadata.container.tags}")"
+            if [[ -n "$version" && "$(jq '.tags | length' <<< "$version")" -eq 0 ]]; then
+              echo "Deleting ${image}@${previous}"
+              gh api -X DELETE "${api}/$(jq -r .id <<< "$version")"
+            fi
+          done < <(jq -r '.[]' <<< "$SOURCES")
 
   # The branch generated holds only compose.yml, one commit per release,
   # so its history shows what changed between releases.

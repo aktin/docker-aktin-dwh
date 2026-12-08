@@ -141,7 +141,7 @@ gh attestation verify oci://ghcr.io/aktin/notaufnahme-dwh-<service>@<digest> \
 # {"bomFormat":"CycloneDX","components":[...],...}
 ```
 
-The SBOM files attached to a GitHub Release describe the images built for that release under their version tag. The images behind the moving tag `X.Y-latest` are built again on every release and every nightly rebuild, their SBOM comes from the command above.
+The SBOM files attached to a GitHub Release describe the images built for that release under their version tag. Right after a release `X.Y-latest` points to the same images. A nightly rebuild then moves it to a new build, whose SBOM comes from the command above.
 
 ## For Developers
 If you want to build the containers yourself or contribute to development:
@@ -199,7 +199,7 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org), enfo
 
 Allowed types are `feat fix docs style refactor perf test chore`. The subject starts lowercase, has no trailing period, and every line of the message stays at most 100 characters. Pull requests into `dev` are squash merged, so one conventional subject per PR lands on `dev`. `dev` is merged into `main` with a merge commit.
 
-A release is a tag `v*` on `main`. The tag starts the release workflow, which is described in [.github/workflows/README.md](.github/workflows/README.md#workflows). It publishes the images with a new revision and a GitHub Release with the release notes, the generated `compose.yml` and one SBOM file per new image, and moves the tag `X.Y-latest` of all three images to a fresh build. The same `compose.yml` is committed to the branch `generated`, one commit per release that changes it, so its [history](https://github.com/aktin/docker-aktin-dwh/commits/generated/compose.yml) shows what changed between releases.
+A release is a tag `v*` on `main`. The tag starts the release workflow, which is described in [.github/workflows/README.md](.github/workflows/README.md#workflows). It publishes the images with a new revision and a GitHub Release with the release notes, the generated `compose.yml` and one SBOM file per new image, and points the tag `X.Y-latest` of all three images to their version tags. The same `compose.yml` is committed to the branch `generated`, one commit per release that changes it, so its [history](https://github.com/aktin/docker-aktin-dwh/commits/generated/compose.yml) shows what changed between releases.
 
 The tags of the images do not come from the git tag. `src/build.sh` reads them from `src/resources/versions`: the value of `DWH_GITHUB_TAG`, then `-docker`, then the revision of the image, for example `1.7rc1-1-docker1`. This version tag is pushed once by the release and never changes afterwards. The moving tag `X.Y-latest`, for example `1.8-latest`, follows the newest build of the DWH version: the release sets it, and the nightly rebuild moves it when a base image has a security update. The generated `compose.yml` refers to `X.Y-latest`. The moving tag `dev` follows the branch `dev`.
 

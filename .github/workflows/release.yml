@@ -14,7 +14,8 @@ jobs:
 
   # Collects the images whose version tag from src/resources/versions is not
   # in the registry yet. A release raises the revision of some images only,
-  # and an existing version tag is never pushed again.
+  # and an existing version tag is never pushed again. Also hands over the
+  # version tags of all three images for the moving tag.
   new-images:
     needs: verify
     runs-on: ubuntu-latest
@@ -24,6 +25,7 @@ jobs:
     outputs:
       images: ${{ steps.collect.outputs.images }}
       build_args: ${{ steps.collect.outputs.build_args }}
+      sources: ${{ steps.collect.outputs.sources }}
     steps:
       - name: Checkout versions file
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,10 +46,12 @@ jobs:
           . src/resources/versions
           build_args=""
           images=()
+          sources=()
           for service in database wildfly httpd; do
             revision="${service^^}_CONTAINER_REVISION"
             image="ghcr.io/aktin/notaufnahme-dwh-${service}"
             tag="${DWH_GITHUB_TAG}-docker${!revision}"
+            sources+=("\"${image}:${tag}\"")
             if docker buildx imagetools inspect "${image}:${tag}" > /dev/null 2>&1; then
               echo "${image}:${tag} is already released, skipping it"
             else
@@ -59,8 +63,11 @@ jobs:
             echo "::error::Every version tag in src/resources/versions is already released, raise a revision or the DWH version"
             exit 1
           fi
-          echo "build_args=${build_args}" >> "$GITHUB_OUTPUT"
-          echo "images=[$(IFS=,; echo "${images[*]}")]" >> "$GITHUB_OUTPUT"
+          {
+            echo "build_args=${build_args}"
+            echo "images=[$(IFS=,; echo "${images[*]}")]"
+            echo "sources=[$(IFS=,; echo "${sources[*]}")]"
+          } >> "$GITHUB_OUTPUT"
 
   # Builds the new images with src/build.sh, pushes and attests them under
   # their version tag and hands compose.yml and the image SBOMs to the release.
@@ -85,34 +92,23 @@ jobs:
   moving-tag:
     uses: ./.github/workflows/read-moving-tag.yml
 
-  # Builds all three images again and pushes them under the moving tag the
-  # compose.yml refers to, so the sites get the release right away. The image
-  # the moving tag pointed to before is deleted if no tag points to it any more.
-  moving:
-    needs: [ images, moving-tag ]
+  # Points the moving tag the compose.yml refers to to the version tags of
+  # all three images, without a new build, so the sites get the release right
+  # away with the attested images. The image the moving tag pointed to before
+  # is deleted if no tag points to it any more.
+  promote:
+    needs: [ new-images, images, moving-tag ]
     permissions:
-      contents: read
       packages: write
-      id-token: write
-      attestations: write
-    uses: aktin/aktin-github-scripts/.github/workflows/build-publish-moving-image.yml@main
+    uses: aktin/aktin-github-scripts/.github/workflows/promote-image.yml@main
     with:
-      build-command: |
-        export JAVA_HOME="$JAVA_HOME_11_X64"
-        export PATH="$JAVA_HOME/bin:$PATH"
-        ./src/build.sh
-      images: >-
-        ["ghcr.io/aktin/notaufnahme-dwh-database",
-        "ghcr.io/aktin/notaufnahme-dwh-wildfly",
-        "ghcr.io/aktin/notaufnahme-dwh-httpd"]
+      sources: ${{ needs.new-images.outputs.sources }}
       moving-tags: ${{ needs.moving-tag.outputs.tag }}
-      cache-path: src/downloads/
-      cache-key-files: src/resources/versions
 
   # The branch generated holds only compose.yml, one commit per release,
   # so its history shows what changed between releases.
   compose-commit:
-    needs: [ images, moving ]
+    needs: [ images, promote ]
     runs-on: ubuntu-latest
     permissions:
       contents: write

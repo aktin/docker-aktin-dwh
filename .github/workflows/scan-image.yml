@@ -9,8 +9,25 @@ permissions:
   contents: read
 
 jobs:
+  # Reads the moving tag X.Y-latest from src/resources/versions
   moving-tag:
-    uses: ./.github/workflows/read-moving-tag.yml
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.read.outputs.tag }}
+    steps:
+      - name: Checkout versions file
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: src/resources/versions
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+      - name: Read the moving tag
+        id: read
+        run: |
+          set -euo pipefail
+          . src/resources/versions
+          echo "tag=${DWH_GITHUB_TAG}-latest" >> "$GITHUB_OUTPUT"
 
   # Scans the images behind the moving tag, which the sites run
   scan:

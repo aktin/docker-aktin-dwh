@@ -15,7 +15,7 @@ jobs:
   # Collects the images whose version tag from src/resources/versions is not
   # in the registry yet. A release raises the revision of some images only,
   # and an existing version tag is never pushed again. Also hands over the
-  # version tags of all three images for the moving tag.
+  # version tags of all three images and the moving tag X.Y-latest.
   new-images:
     needs: verify
     runs-on: ubuntu-latest
@@ -26,6 +26,7 @@ jobs:
       images: ${{ steps.collect.outputs.images }}
       build_args: ${{ steps.collect.outputs.build_args }}
       sources: ${{ steps.collect.outputs.sources }}
+      moving: ${{ steps.collect.outputs.moving }}
     steps:
       - name: Checkout versions file
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,6 +68,7 @@ jobs:
             echo "build_args=${build_args}"
             echo "images=[$(IFS=,; echo "${images[*]}")]"
             echo "sources=[$(IFS=,; echo "${sources[*]}")]"
+            echo "moving=${DWH_GITHUB_TAG}-latest"
           } >> "$GITHUB_OUTPUT"
 
   # Builds the new images with src/build.sh, pushes and attests them under
@@ -89,16 +91,13 @@ jobs:
       cache-path: src/downloads/
       cache-key-files: src/resources/versions
 
-  moving-tag:
-    uses: ./.github/workflows/read-moving-tag.yml
-
   # Points the moving tag the compose.yml refers to to the version tags of
   # all three images in the registry, without a new build, so the sites get
   # the release right away with the attested images. The image the moving tag
   # pointed to before is deleted if no tag points to it any more. The images
   # are single manifests (see src/build.sh), so there are no child manifests.
   promote:
-    needs: [ new-images, images, moving-tag ]
+    needs: [ new-images, images ]
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -112,7 +111,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SOURCES: ${{ needs.new-images.outputs.sources }}
-          MOVING_TAG: ${{ needs.moving-tag.outputs.tag }}
+          MOVING_TAG: ${{ needs.new-images.outputs.moving }}
         run: |
           set -euo pipefail
           while read -r source; do

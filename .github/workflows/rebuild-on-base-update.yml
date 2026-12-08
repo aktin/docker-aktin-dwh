@@ -32,9 +32,6 @@ jobs:
     with:
       image: httpd
 
-  moving-tag:
-    uses: ./.github/workflows/read-moving-tag.yml
-
   gate:
     needs: [ check-database, check-wildfly, check-httpd ]
     if: ${{ !failure() && !cancelled() }}
@@ -43,7 +40,21 @@ jobs:
       any_update: ${{ steps.eval.outputs.any_update }}
       build_args: ${{ steps.eval.outputs.build_args }}
       images: ${{ steps.eval.outputs.images }}
+      moving: ${{ steps.moving.outputs.moving }}
     steps:
+      - name: Checkout versions file
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: src/resources/versions
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+      - name: Read the moving tag
+        id: moving
+        run: |
+          set -euo pipefail
+          . src/resources/versions
+          echo "moving=${DWH_GITHUB_TAG}-latest" >> "$GITHUB_OUTPUT"
       - name: Collect the images whose base container changed
         id: eval
         env:
@@ -76,7 +87,7 @@ jobs:
   # tag points to it any more. Runs on main only, a manual start on another
   # branch stops after the checks.
   images:
-    needs: [ gate, moving-tag ]
+    needs: gate
     if: ${{ !failure() && !cancelled() && needs.gate.outputs.any_update == 'true' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
@@ -90,6 +101,6 @@ jobs:
         export PATH="$JAVA_HOME/bin:$PATH"
         ./src/build.sh ${{ needs.gate.outputs.build_args }}
       images: ${{ needs.gate.outputs.images }}
-      moving-tags: ${{ needs.moving-tag.outputs.tag }}
+      moving-tags: ${{ needs.gate.outputs.moving }}
       cache-path: src/downloads/
       cache-key-files: src/resources/versions

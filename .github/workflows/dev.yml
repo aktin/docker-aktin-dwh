@@ -1,0 +1,31 @@
+name: dev
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  # Builds the three images from the main branches of the AKTIN packages and
+  # pushes them under the moving tag dev for the test sites. The image dev
+  # pointed to before is deleted if no tag points to it any more. No cache,
+  # the cached downloads of the main branches would never be renewed.
+  images:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: aktin/aktin-github-scripts/.github/workflows/build-publish-moving-image.yml@main
+    with:
+      build-command: |
+        export JAVA_HOME="$JAVA_HOME_11_X64"
+        export PATH="$JAVA_HOME/bin:$PATH"
+        ./src/build.sh --use-main-branch
+      images: >-
+        ["ghcr.io/aktin/notaufnahme-dwh-database",
+        "ghcr.io/aktin/notaufnahme-dwh-wildfly",
+        "ghcr.io/aktin/notaufnahme-dwh-httpd"]
+      moving-tags: dev

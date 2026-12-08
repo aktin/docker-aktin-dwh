@@ -66,7 +66,7 @@ services:
         condition: service_healthy
         restart: true
     healthcheck:
-      test: [ "CMD-SHELL", "wget --server-response --spider http://127.0.0.1:9090/aktin/admin/rest/info/version 2>&1 | awk '/^  HTTP/{print $2}'" ]
+      test: [ "CMD-SHELL", "wget --quiet --spider http://127.0.0.1:9090/aktin/admin/rest/info/version" ]
       interval: 30s
       timeout: 10s
       retries: 10

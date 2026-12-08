@@ -53,11 +53,15 @@ jobs:
             image="ghcr.io/aktin/notaufnahme-dwh-${service}"
             tag="${DWH_GITHUB_TAG}-docker${!revision}"
             sources+=("\"${image}:${tag}\"")
-            if docker buildx imagetools inspect "${image}:${tag}" > /dev/null 2>&1; then
+            # Only a missing tag counts as new, any other error must not lead to overwriting a released version
+            if output="$(docker buildx imagetools inspect "${image}:${tag}" 2>&1)"; then
               echo "${image}:${tag} is already released, skipping it"
-            else
+            elif grep -qiE 'not found|MANIFEST_UNKNOWN' <<< "$output"; then
               build_args+=" --service ${service}"
               images+=("\"${image}\"")
+            else
+              echo "::error::Could not check ${image}:${tag}: ${output}"
+              exit 1
             fi
           done
           if [[ ${#images[@]} -eq 0 ]]; then

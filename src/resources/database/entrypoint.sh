@@ -4,13 +4,13 @@ set -e
 # shellcheck source=migrate.sh
 . /usr/local/lib/aktin/migrate.sh
 
-# Maintenance commands for the PostgreSQL migration, e.g. docker compose run --rm database rollback-pg14
+# Maintenance commands for the PostgreSQL migration, e.g. docker compose run --rm database rollback-legacy
 case "${1:-}" in
-    "rollback-pg${PG_LEGACY_MAJOR}")
+    rollback-legacy)
         rollback_to_legacy
         exit 0
         ;;
-    "remove-pg${PG_LEGACY_MAJOR}")
+    remove-legacy)
         remove_legacy
         exit 0
         ;;

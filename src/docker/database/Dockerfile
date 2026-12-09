@@ -19,12 +19,18 @@ LABEL org.opencontainers.image.created=${BUILD_TIME} \
     org.opencontainers.image.description="PostgreSQL database with i2b2/AKTIN schema" \
     org.opencontainers.image.base.digest="__BASE_DIGEST__"
 
-# PostgreSQL __POSTGRESQL_LEGACY_VERSION__ is only installed to migrate volumes of older releases (see migrate.sh).
-# It can be removed once all installations run PostgreSQL __POSTGRESQL_VERSION__.
-ENV PG_LEGACY_MAJOR=__POSTGRESQL_LEGACY_VERSION__
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends "postgresql-${PG_LEGACY_MAJOR}" \
-    && rm -rf /var/lib/apt/lists/*
+# The servers of older PostgreSQL versions are only installed to migrate volumes of older releases (see migrate.sh).
+# A version can be removed from POSTGRESQL_LEGACY_VERSIONS once no installation runs it anymore.
+ENV PG_LEGACY_MAJORS="__POSTGRESQL_LEGACY_VERSIONS__"
+# hadolint ignore=SC2086
+RUN set -eu; \
+    packages=""; \
+    for major in ${PG_LEGACY_MAJORS}; do packages="${packages} postgresql-${major}"; done; \
+    if [ -n "${packages}" ]; then \
+        apt-get update; \
+        apt-get install -y --no-install-recommends ${packages}; \
+        rm -rf /var/lib/apt/lists/*; \
+    fi
 
 COPY ./sql/init.sql /docker-entrypoint-initdb.d/init.sql
 COPY ./sql/update[0-9]*.sql /updates/

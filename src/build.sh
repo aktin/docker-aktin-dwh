@@ -233,8 +233,15 @@ prepare_postgresql_docker(){
   cp "${DIR_RESOURCES}/database/i2b2_test_fixture.sql" "${sql_target_dir}/"
   cp "${DIR_RESOURCES}/database/init-test-database.sh" "${build_dir}/init-test-database.sh"
 
+  local legacy
+  for legacy in ${POSTGRESQL_LEGACY_VERSIONS}; do
+    if [[ ! "${legacy}" =~ ^[0-9]+$ ]] || [ "${legacy}" -ge "${POSTGRESQL_VERSION}" ]; then
+      echo "POSTGRESQL_LEGACY_VERSIONS may only hold major versions below POSTGRESQL_VERSION ${POSTGRESQL_VERSION}, found ${legacy}" >&2
+      exit 1
+    fi
+  done
   sed -e "s|__POSTGRESQL_VERSION__|${POSTGRESQL_VERSION}|g" \
-      -e "s|__POSTGRESQL_LEGACY_VERSION__|${POSTGRESQL_LEGACY_VERSION}|g" \
+      -e "s|__POSTGRESQL_LEGACY_VERSIONS__|${POSTGRESQL_LEGACY_VERSIONS}|g" \
       -e "s|__DWH_GITHUB_TAG__|${DWH_GITHUB_TAG}|g" \
       -e "s|__DATABASE_CONTAINER_REVISION__|${DATABASE_CONTAINER_REVISION}|g" \
       "${DIR_DOCKER}/database/Dockerfile" > "${build_dir}/Dockerfile"

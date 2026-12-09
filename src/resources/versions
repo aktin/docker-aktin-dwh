@@ -6,8 +6,6 @@ WILDFLY_CONTAINER_REVISION=1
 HTTPD_CONTAINER_REVISION=1
 
 POSTGRESQL_VERSION=18
-# Older PostgreSQL major versions the database image migrates from, separated by spaces. When raising
-# POSTGRESQL_VERSION, add its previous value here
-POSTGRESQL_LEGACY_VERSIONS="14"
+POSTGRESQL_LEGACY_VERSIONS="14" # space-separated list e.g. "14 18 ..."
 UBUNTU_VERSION=24.04
 APACHE_VERSION=8.4-apache

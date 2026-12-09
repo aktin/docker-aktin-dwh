@@ -1,6 +1,6 @@
 # --------------------------------------
 # PostgreSQL Database Container for i2b2/AKTIN
-# Authors: akombeiz@ukaachen.de, shuening@ukaachen.de, skurka@ukaachen.de
+# Authors: akombeiz@ukaachen.de, shuening@ukaachen.de, skurka@ukaachen.de, whoy@ukaachen.de
 # Purpose: This container extends the official PostgreSQL image to provide a pre-configured database environment for i2b2 and AKTIN.
 # It includes schema initialization, metadata setup, and required updates for the emergency department system.
 # --------------------------------------
@@ -19,10 +19,7 @@ LABEL org.opencontainers.image.created=${BUILD_TIME} \
     org.opencontainers.image.description="PostgreSQL database with i2b2/AKTIN schema" \
     org.opencontainers.image.base.digest="__BASE_DIGEST__"
 
-# The servers of older PostgreSQL versions are only installed to migrate volumes of older releases (see migrate.sh).
-# A version can be removed from POSTGRESQL_LEGACY_VERSIONS once no installation runs it anymore.
 ENV PG_LEGACY_MAJORS="__POSTGRESQL_LEGACY_VERSIONS__"
-# hadolint ignore=SC2086
 RUN set -eu; \
     packages=""; \
     for major in ${PG_LEGACY_MAJORS}; do packages="${packages} postgresql-${major}"; done; \

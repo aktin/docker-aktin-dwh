@@ -36,7 +36,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 10
-      start_period: 3600s
+      start_period: 600s
   wildfly:
     image: __IMAGE_NAMESPACE__-wildfly:${WILDFLY_CONTAINER_VERSION:-__DWH_GITHUB_TAG__-docker__WILDFLY_CONTAINER_REVISION__}
     security_opt:

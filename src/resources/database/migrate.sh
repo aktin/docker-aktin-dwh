@@ -13,16 +13,28 @@
 #--------------------------------------
 
 readonly PG_ROOT=/var/lib/postgresql
-# First major version whose images keep the cluster in <major>/docker instead of the volume root
-readonly PG_VERSIONED_LAYOUT_SINCE=18
-readonly PG_NEW_BIN="/usr/lib/postgresql/${PG_MAJOR}/bin"
-readonly PG_NEW_DATA="${PG_ROOT}/${PG_MAJOR}/docker"
+
+# Prints the directory of the server binaries of a major version
+pg_bin() {
+  echo "/usr/lib/postgresql/$1/bin"
+}
+
+# Prints the data directory of a cluster of a major version, as images since PostgreSQL 18 lay it out
+cluster_dir() {
+  echo "${PG_ROOT}/$1/docker"
+}
+
+PG_NEW_BIN="$(pg_bin "${PG_MAJOR}")"
+PG_NEW_DATA="$(cluster_dir "${PG_MAJOR}")"
+readonly PG_NEW_BIN PG_NEW_DATA
 readonly PG_NEW_STAGING="${PG_NEW_DATA}.migrating"
 readonly PG_MIGRATION_LOGS="${PG_ROOT}/${PG_MAJOR}/migration-logs"
 readonly PG_UPGRADE_SOCKET=/tmp/pg-upgrade
 readonly PG_MIGRATE_PORT=5433
+# Connection to the server started by start_server
+readonly PG_CONN=(-h "${PG_UPGRADE_SOCKET}" -p "${PG_MIGRATE_PORT}" -U postgres)
 
-# Set by find_legacy_cluster: the major version and data directory of the old cluster, empty if there is none
+# Set by find_legacy_cluster: the major version, binaries and data directory of the old cluster, empty if there is none
 PG_OLD_MAJOR=""
 PG_OLD_BIN=""
 PG_OLD_DATA=""
@@ -44,6 +56,7 @@ as_postgres() {
 # Prints the major versions of the clusters in <major>/docker, newest first
 versioned_clusters() {
   local file major
+  # Same layout as cluster_dir, as a glob
   for file in "${PG_ROOT}"/*/docker/PG_VERSION; do
     major="${file#"${PG_ROOT}/"}"
     major="${major%%/*}"
@@ -65,9 +78,11 @@ newest_older_versioned_cluster() {
 }
 
 # Finds the cluster the previous image ran: the cluster at the volume root (images before PostgreSQL 18), or else the
-# newest cluster in <major>/docker below ${PG_MAJOR}. Sets PG_OLD_MAJOR and PG_OLD_DATA, both stay empty for a new volume.
+# newest cluster in <major>/docker below ${PG_MAJOR}. Sets PG_OLD_MAJOR, PG_OLD_BIN and PG_OLD_DATA, all stay empty for
+# a new volume.
 find_legacy_cluster() {
   PG_OLD_MAJOR=""
+  PG_OLD_BIN=""
   PG_OLD_DATA=""
   if [ -s "${PG_ROOT}/PG_VERSION" ]; then
     PG_OLD_MAJOR="$(tr -d '[:space:]' <"${PG_ROOT}/PG_VERSION")"
@@ -75,18 +90,20 @@ find_legacy_cluster() {
   else
     PG_OLD_MAJOR="$(newest_older_versioned_cluster)"
     if [ -n "${PG_OLD_MAJOR}" ]; then
-      PG_OLD_DATA="${PG_ROOT}/${PG_OLD_MAJOR}/docker"
+      PG_OLD_DATA="$(cluster_dir "${PG_OLD_MAJOR}")"
     fi
+  fi
+  if [ -n "${PG_OLD_MAJOR}" ]; then
+    PG_OLD_BIN="$(pg_bin "${PG_OLD_MAJOR}")"
   fi
 }
 
 # Fails if this image has no server binaries for the old cluster
 require_legacy_binaries() {
-  if [[ " ${PG_LEGACY_MAJORS} " != *" ${PG_OLD_MAJOR} "* ]] || [ ! -x "/usr/lib/postgresql/${PG_OLD_MAJOR}/bin/pg_ctl" ]; then
+  if [ ! -x "${PG_OLD_BIN}/pg_ctl" ]; then
     mig_fail "the volume holds a PostgreSQL ${PG_OLD_MAJOR} cluster. This image upgrades only from PostgreSQL" \
       "$(echo "${PG_LEGACY_MAJORS}" | xargs | sed 's/ /, /g') to ${PG_MAJOR}. Nothing was changed."
   fi
-  PG_OLD_BIN="/usr/lib/postgresql/${PG_OLD_MAJOR}/bin"
 }
 
 # Lists the entries of the volume root that belong to a cluster at the root: everything but the <major> folders
@@ -121,14 +138,19 @@ stop_server() {
   fi
 }
 
-# Runs a query with the client of the new version against the server started by start_server
+# Runs psql of the new version against the server started by start_server
+psql_migrate() {
+  as_postgres "${PG_NEW_BIN}/psql" -X -v ON_ERROR_STOP=1 "${PG_CONN[@]}" "$@"
+}
+
+# Runs a query against the server started by start_server and prints the result without formatting
 query() {
   local db="$1" sql="$2"
-  as_postgres "${PG_NEW_BIN}/psql" -X -A -t -v ON_ERROR_STOP=1 -h "${PG_UPGRADE_SOCKET}" -p "${PG_MIGRATE_PORT}" \
-    -U postgres -d "${db}" -c "${sql}"
+  psql_migrate -A -t -d "${db}" -c "${sql}"
 }
 
 # Runs pg_upgrade in the log folder, where it writes its scripts. The logs of pg_upgrade are kept in the log folder too.
+# Shows the end of its log when it fails.
 run_pg_upgrade() {
   local status=0
   (cd "${PG_MIGRATION_LOGS}" && as_postgres "${PG_NEW_BIN}/pg_upgrade" \
@@ -140,32 +162,25 @@ run_pg_upgrade() {
     cp -r "${PG_NEW_STAGING}/pg_upgrade_output.d/." "${PG_MIGRATION_LOGS}/"
     rm -rf "${PG_NEW_STAGING}/pg_upgrade_output.d"
   fi
+  if [ "${status}" -ne 0 ]; then
+    tail -30 "${PG_MIGRATION_LOGS}/pg_upgrade.log" >&2
+  fi
   return "${status}"
 }
 
+# The new cluster is never started here, pg_upgrade starts and stops it on its own
 cleanup_upgrade() {
   stop_server "${PG_OLD_BIN}" "${PG_OLD_DATA}" || true
-  if [ -d "${PG_NEW_STAGING}" ]; then
-    stop_server "${PG_NEW_BIN}" "${PG_NEW_STAGING}" || true
-    # Once linking started the new cluster shares the data files and is the only way forward, keep it for a manual decision
-    if ! link_started; then
-      rm -rf "${PG_NEW_STAGING}"
-    fi
+  # Once linking started the new cluster shares the data files and is the only way forward, keep it for a manual decision
+  if [ -d "${PG_NEW_STAGING}" ] && ! link_started; then
+    rm -rf "${PG_NEW_STAGING}"
   fi
 }
 
-# Creates the new cluster and upgrades the old cluster into it. Runs in a subshell, so the trap stops the servers and
-# removes the unfinished new cluster when anything fails.
-upgrade_legacy_cluster() (
-  set -euo pipefail
-  trap cleanup_upgrade EXIT
-
+# Creates the new cluster with the encoding, locale and data checksum setting of the old cluster. Starting and stopping
+# the old server to read them also finishes a crash recovery, pg_upgrade needs a cleanly stopped cluster.
+create_new_cluster() {
   local locale encoding collate ctype checksums checksum_option
-  mkdir -p "${PG_ROOT}/${PG_MAJOR}" "${PG_MIGRATION_LOGS}"
-  chown postgres:postgres "${PG_ROOT}/${PG_MAJOR}" "${PG_MIGRATION_LOGS}" "${PG_OLD_DATA}"
-  chmod 700 "${PG_OLD_DATA}"
-
-  # Starting and stopping the old server also finishes a crash recovery, pg_upgrade needs a cleanly stopped cluster
   mig_log "Reading the settings of the PostgreSQL ${PG_OLD_MAJOR} cluster"
   start_server "${PG_OLD_BIN}" "${PG_OLD_DATA}" "${PG_MIGRATION_LOGS}/postgresql-${PG_OLD_MAJOR}.log"
   locale="$(query postgres \
@@ -185,17 +200,42 @@ upgrade_legacy_cluster() (
   as_postgres "${PG_NEW_BIN}/initdb" -D "${PG_NEW_STAGING}" --username=postgres --auth=trust \
     --encoding="${encoding}" --lc-collate="${collate}" --lc-ctype="${ctype}" "${checksum_option}" \
     >"${PG_MIGRATION_LOGS}/initdb.log"
+}
+
+# Takes over the access rules of the old cluster, admins may have changed them. Settings from ALTER SYSTEM are only
+# reported, they may not fit the new version.
+carry_over_config() {
+  local auto_settings
+  cp "${PG_OLD_DATA}/pg_hba.conf" "${PG_OLD_DATA}/pg_ident.conf" "${PG_NEW_STAGING}/"
+  if ! grep -q "^listen_addresses" "${PG_NEW_STAGING}/postgresql.conf"; then
+    echo "listen_addresses = '*'" >>"${PG_NEW_STAGING}/postgresql.conf"
+  fi
+  auto_settings="$(grep -v '^[[:space:]]*\(#\|$\)' "${PG_OLD_DATA}/postgresql.auto.conf" 2>/dev/null || true)"
+  if [ -n "${auto_settings}" ]; then
+    mig_log "WARNING: the old cluster has settings from ALTER SYSTEM in postgresql.auto.conf, they are not carried over:"
+    echo "${auto_settings}"
+  fi
+}
+
+# Creates the new cluster and upgrades the old cluster into it. Runs in a subshell, so the trap stops the old server and
+# removes the unfinished new cluster when anything fails.
+upgrade_legacy_cluster() (
+  set -euo pipefail
+  trap cleanup_upgrade EXIT
+
+  mkdir -p "${PG_ROOT}/${PG_MAJOR}" "${PG_MIGRATION_LOGS}"
+  chown postgres:postgres "${PG_ROOT}/${PG_MAJOR}" "${PG_MIGRATION_LOGS}" "${PG_OLD_DATA}"
+  chmod 700 "${PG_OLD_DATA}"
+  create_new_cluster
 
   mig_log "Checking the clusters with pg_upgrade --check"
   if ! run_pg_upgrade --check; then
-    tail -30 "${PG_MIGRATION_LOGS}/pg_upgrade.log" >&2
     mig_fail "pg_upgrade --check failed, see ${PG_MIGRATION_LOGS} in the volume. Nothing was changed, the" \
       "PostgreSQL ${PG_OLD_MAJOR} cluster is intact."
   fi
 
   mig_log "Upgrading with pg_upgrade --link"
   if ! run_pg_upgrade; then
-    tail -30 "${PG_MIGRATION_LOGS}/pg_upgrade.log" >&2
     if link_started; then
       fail_interrupted_link
     fi
@@ -203,15 +243,7 @@ upgrade_legacy_cluster() (
       "The PostgreSQL ${PG_OLD_MAJOR} cluster is intact."
   fi
 
-  # Keep the access rules of the old cluster, admins may have changed them
-  cp "${PG_OLD_DATA}/pg_hba.conf" "${PG_OLD_DATA}/pg_ident.conf" "${PG_NEW_STAGING}/"
-  if ! grep -q "^listen_addresses" "${PG_NEW_STAGING}/postgresql.conf"; then
-    echo "listen_addresses = '*'" >>"${PG_NEW_STAGING}/postgresql.conf"
-  fi
-  if grep -qv '^[[:space:]]*\(#\|$\)' "${PG_OLD_DATA}/postgresql.auto.conf" 2>/dev/null; then
-    mig_log "WARNING: the old cluster has settings from ALTER SYSTEM in postgresql.auto.conf, they are not carried over:"
-    grep -v '^[[:space:]]*\(#\|$\)' "${PG_OLD_DATA}/postgresql.auto.conf"
-  fi
+  carry_over_config
   mv "${PG_NEW_STAGING}" "${PG_NEW_DATA}"
   chmod 700 "${PG_NEW_DATA}"
 )
@@ -236,12 +268,11 @@ finish_upgrade() {
   start_server "${PG_NEW_BIN}" "${PG_NEW_DATA}" "${PG_MIGRATION_LOGS}/postgresql-${PG_MAJOR}.log" || return 1
   if [ -s "${PG_MIGRATION_LOGS}/update_extensions.sql" ]; then
     mig_log "Updating extensions"
-    as_postgres "${PG_NEW_BIN}/psql" -X -q -v ON_ERROR_STOP=1 -h "${PG_UPGRADE_SOCKET}" -p "${PG_MIGRATE_PORT}" \
-      -U postgres -d postgres -f "${PG_MIGRATION_LOGS}/update_extensions.sql" || failed=1
+    psql_migrate -q -d postgres -f "${PG_MIGRATION_LOGS}/update_extensions.sql" || failed=1
   fi
   mig_log "Collecting missing planner statistics"
-  as_postgres "${PG_NEW_BIN}/vacuumdb" -h "${PG_UPGRADE_SOCKET}" -p "${PG_MIGRATE_PORT}" -U postgres \
-    --all --analyze-in-stages --missing-stats-only >>"${PG_MIGRATION_LOGS}/vacuumdb.log" 2>&1 || failed=1
+  as_postgres "${PG_NEW_BIN}/vacuumdb" "${PG_CONN[@]}" --all --analyze-in-stages --missing-stats-only \
+    >>"${PG_MIGRATION_LOGS}/vacuumdb.log" 2>&1 || failed=1
   stop_server "${PG_NEW_BIN}" "${PG_NEW_DATA}"
   return "${failed}"
 }
@@ -250,8 +281,8 @@ finish_upgrade() {
 migrate_if_needed() {
   local major started="${SECONDS}"
   if [ -s "${PG_ROOT}/data/PG_VERSION" ]; then
-    mig_fail "found a database in ${PG_ROOT}/data. Since PostgreSQL ${PG_VERSIONED_LAYOUT_SINCE} the volume is mounted at" \
-      "${PG_ROOT}. Use the compose.yml of this release, it mounts the same volume at the new path and upgrades it."
+    mig_fail "found a database in ${PG_ROOT}/data. Since PostgreSQL 18 the volume is mounted at ${PG_ROOT}." \
+      "Use the compose.yml of this release, it mounts the same volume at the new path and upgrades it."
   fi
   for major in $(versioned_clusters); do
     if [ "${major}" -gt "${PG_MAJOR}" ]; then
@@ -278,7 +309,8 @@ migrate_if_needed() {
 
   mig_log "Found a PostgreSQL ${PG_OLD_MAJOR} cluster, upgrading it to PostgreSQL ${PG_MAJOR}"
   rm -rf "${PG_NEW_STAGING}"
-  upgrade_legacy_cluster
+  # The subshell only ends itself on an error, stop here explicitly instead of relying on set -e of the caller
+  upgrade_legacy_cluster || exit 1
   delete_legacy_cluster
   if ! finish_upgrade; then
     mig_log "WARNING: updating extensions or collecting statistics failed, see ${PG_MIGRATION_LOGS}. The database" \

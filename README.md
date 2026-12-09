@@ -57,35 +57,29 @@ cd /opt/docker-deploy/aktin2
 docker compose up -d
 ```
 
-### Upgrading from PostgreSQL 14
+### Upgrading from an older PostgreSQL version
 
-Releases up to database image revision `docker1` run PostgreSQL 14 and mount the volume `pg_data` at `/var/lib/postgresql/data`. Newer releases run PostgreSQL 18 and mount the same volume at `/var/lib/postgresql`. The database container migrates the volume automatically on its first start with the new `compose.yml`:
+Releases up to database image revision `docker1` run PostgreSQL 14 and mount the volume `pg_data` at `/var/lib/postgresql/data`, the cluster lies at the root of the volume. Newer releases run PostgreSQL 18 and mount the same volume at `/var/lib/postgresql`, the cluster lies in `<version>/docker` inside it. The database container reads the version of the cluster in the volume and upgrades it with `pg_upgrade` on its first start with the new `compose.yml`, before it runs the `update*.sql` scripts:
 
-1. It moves the PostgreSQL 14 cluster inside the volume to `14/docker`. This cluster is not changed afterwards and serves as the rollback.
-2. It creates a PostgreSQL 18 cluster and copies all databases, roles and passwords into it with `pg_dumpall`. Only then is the new cluster moved to `18/docker`. If the container stops during the migration, the migration starts over on the next start.
+1. It creates an empty cluster of the new version in `<new version>/docker.migrating`, with the encoding, locale and data checksum setting of the old cluster.
+2. It runs `pg_upgrade --check`. If the check fails, the container stops with an error, removes the new cluster and leaves the old cluster intact.
+3. It runs `pg_upgrade --link`, which hard links the data files of the old cluster into the new one instead of copying them. It takes over `pg_hba.conf` and `pg_ident.conf` of the old cluster and renames the new cluster to `<new version>/docker`, for example `18/docker`.
+4. It deletes the old cluster. Both clusters share the data files, so this frees almost no disk space and the old cluster cannot be used anymore.
+5. It updates extensions if `pg_upgrade` asks for it and collects the planner statistics that `pg_upgrade` did not carry over.
+
+The image holds the servers of all older versions listed in `POSTGRESQL_LEGACY_VERSIONS` in `src/resources/versions`. A DWH that skipped releases is upgraded directly to the current version. If the volume holds a version that is not in the list, the container stops with an error and changes nothing.
 
 Before you upgrade:
-* The volume needs free disk space of about the size of the database, because the old cluster stays until you remove it. The container checks this before it changes anything.
-* The migration takes from a few minutes to over an hour, depending on the size of the database. `docker compose up -d` waits until the database is healthy. Follow the progress with `docker compose logs -f database`. If the migration takes longer than one hour, `docker compose up -d` reports the database as unhealthy. Run it again once the migration has finished.
+* **Back up the volume.** There is no rollback: once `pg_upgrade --link` ran, only the new cluster exists.
+* The upgrade usually takes a few minutes, as `--link` does not copy the data. `docker compose up -d` waits until the database is healthy. Follow the progress with `docker compose logs -f database`.
 * Do not set `DATABASE_CONTAINER_VERSION` to an image with PostgreSQL 14 together with the new `compose.yml`. That image would create an empty database in the volume.
 
-The logs of the migration stay in the volume in `18/migration-logs`.
+The logs of the upgrade stay in the volume in `<new version>/migration-logs`.
 
-Once the DWH works with PostgreSQL 18, free the disk space of the old cluster:
-```bash
-docker compose run --rm database remove-pg14
-```
+If the container stopped while `pg_upgrade` linked the data files, it refuses to start, because the old cluster is disabled and the new one is unfinished. Restore the volume from the backup, or follow "Reverting to old cluster" in the [`pg_upgrade` documentation](https://www.postgresql.org/docs/current/pgupgrade.html).
 
-#### Rollback
-Until you ran `remove-pg14`, you can go back to PostgreSQL 14. Data written since the migration is lost in PostgreSQL 14, it stays only in the PostgreSQL 18 cluster, which the rollback renames to `18/docker.rolled-back`.
-```bash
-docker compose down
-docker compose run --rm database rollback-pg14
-```
-
-Then replace `compose.yml` with the one of the previous release. All released versions are in the [history of the branch `generated`](https://github.com/aktin/docker-aktin-dwh/commits/generated/compose.yml). Start it with `docker compose up -d`. Starting the new `compose.yml` again migrates the volume again.
-
-If the PostgreSQL 18 container crashed and did not stop cleanly, the rollback refuses to run. Make sure the database container is stopped and run it with `docker compose run --rm -e PG_ROLLBACK_FORCE=true database rollback-pg14`.
+#### Raising the PostgreSQL version
+When you raise `POSTGRESQL_VERSION` in `src/resources/versions`, add its previous value to `POSTGRESQL_LEGACY_VERSIONS`, for example `POSTGRESQL_LEGACY_VERSIONS="14 18"`. Every version in the list adds its server to the database image. Remove a version once no installation runs it anymore.
 
 ### Verification of Container Images
 Every Docker image is published with a build provenance attestation (SLSA) and an SBOM attestation (CycloneDX). Both are signed and stored at GitHub. You can check that what you run matches what we built:
@@ -258,7 +252,7 @@ The shared data file guard allows `src/resources/database/` in this repository b
 
 * Image: `notaufnahme-dwh-database`
 * Provides preconfigured database environment for i2b2 and AKTIN
-* Volume mounted at `/var/lib/postgresql`, the cluster lives in `18/docker` inside it
+* Volume mounted at `/var/lib/postgresql`, the cluster lives in `<PostgreSQL version>/docker` inside it, for example `18/docker`
 
 ### WildFly Application Server (wildfly)
 

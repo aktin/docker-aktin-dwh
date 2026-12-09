@@ -26,6 +26,7 @@ readonly PG_OLD_SOCKET=/tmp/pg-migrate-old
 readonly PG_NEW_SOCKET=/tmp/pg-migrate-new
 readonly PG_OLD_PORT=5433
 readonly PG_NEW_PORT=5432
+readonly PG_UPGRADE_SOCKET=/tmp/pg-upgrade
 
 # Set by use_legacy_version once the version of the old cluster is known
 PG_OLD_MAJOR=""
@@ -67,6 +68,31 @@ newest_older_versioned_cluster() {
       return 0
     fi
   done
+}
+
+# Finds the cluster the previous image ran: the cluster at the volume root (images before PostgreSQL 18), or else the
+# newest cluster in <major>/docker below ${PG_MAJOR}. Sets PG_OLD_MAJOR and PG_OLD_DATA, both stay empty for a new volume.
+find_legacy_cluster() {
+  PG_OLD_MAJOR=""
+  PG_OLD_DATA=""
+  if [ -s "${PG_ROOT}/PG_VERSION" ]; then
+    PG_OLD_MAJOR="$(tr -d '[:space:]' <"${PG_ROOT}/PG_VERSION")"
+    PG_OLD_DATA="${PG_ROOT}"
+  else
+    PG_OLD_MAJOR="$(newest_older_versioned_cluster)"
+    if [ -n "${PG_OLD_MAJOR}" ]; then
+      PG_OLD_DATA="${PG_ROOT}/${PG_OLD_MAJOR}/docker"
+    fi
+  fi
+}
+
+# Fails if this image has no server binaries for the old cluster
+require_legacy_binaries() {
+  if [[ " ${PG_LEGACY_MAJORS} " != *" ${PG_OLD_MAJOR} "* ]] || [ ! -x "/usr/lib/postgresql/${PG_OLD_MAJOR}/bin/pg_ctl" ]; then
+    mig_fail "the volume holds a PostgreSQL ${PG_OLD_MAJOR} cluster. This image upgrades only from PostgreSQL" \
+      "$(echo "${PG_LEGACY_MAJORS}" | xargs | sed 's/ /, /g') to ${PG_MAJOR}. Nothing was changed."
+  fi
+  PG_OLD_BIN="/usr/lib/postgresql/${PG_OLD_MAJOR}/bin"
 }
 
 # Prints the major version of the cluster the previous image ran, or nothing for a new volume. That is the cluster at
@@ -119,6 +145,37 @@ check_free_space() {
     mig_fail "not enough free disk space for the migration. Free at least $(( (needed_kb - free_kb) / 1024 )) MiB more" \
       "on the disk that holds the Docker volumes, then start the container again. Nothing was changed."
   fi
+}
+
+# Moves an old cluster from the volume root into <major>/docker. Only renames, so it is fast and can be repeated after
+# an interruption. Clusters of images since PostgreSQL 18 are in <major>/docker already.
+move_legacy_cluster_aside() {
+  if [ ! -s "${PG_ROOT}/PG_VERSION" ] && [ ! -d "${PG_OLD_STAGING}" ]; then
+    return 0
+  fi
+  if [ -e "${PG_OLD_DATA}" ]; then
+    mig_fail "found a PostgreSQL cluster at the volume root and another one in ${PG_OLD_DATA}. Resolve this by hand."
+  fi
+  mig_log "Moving the PostgreSQL ${PG_OLD_MAJOR} cluster to ${PG_OLD_DATA}"
+  mkdir -p "${PG_OLD_STAGING}"
+  chown postgres:postgres "${PG_OLD_STAGING}"
+  chmod 700 "${PG_OLD_STAGING}"
+  root_cluster_entries ! -name "${PG_OLD_STAGING_NAME}" -exec mv -t "${PG_OLD_STAGING}" -- {} +
+  mkdir -p "${PG_ROOT}/${PG_OLD_MAJOR}"
+  chown postgres:postgres "${PG_ROOT}/${PG_OLD_MAJOR}"
+  mv "${PG_OLD_STAGING}" "${PG_OLD_DATA}"
+}
+
+# pg_upgrade --link renames global/pg_control of the old cluster to pg_control.old before it links the data files
+link_started() {
+  [ ! -e "${PG_OLD_DATA}/global/pg_control" ] && [ -e "${PG_OLD_DATA}/global/pg_control.old" ]
+}
+
+fail_interrupted_link() {
+  mig_fail "an earlier upgrade stopped while pg_upgrade linked the data files. pg_upgrade disabled the PostgreSQL" \
+    "${PG_OLD_MAJOR} cluster in ${PG_OLD_DATA} by renaming global/pg_control to global/pg_control.old. This needs a" \
+    "manual decision, see 'Reverting to old cluster' in the pg_upgrade documentation, or restore the volume from the" \
+    "backup. The logs are in ${PG_MIGRATION_LOGS}."
 }
 
 # Moves an old cluster from the volume root into <major>/docker. Only renames, so it is fast and can be repeated after
@@ -261,6 +318,33 @@ migrate_legacy_cluster() (
   mig_log "Once everything works, free its disk space with: docker compose run --rm database remove-legacy"
 )
 
+# Runs pg_upgrade in the log folder, where it writes its scripts. The logs of pg_upgrade are kept in the log folder too.
+run_pg_upgrade() {
+  local status=0
+  (cd "${PG_MIGRATION_LOGS}" && as_postgres "${PG_NEW_BIN}/pg_upgrade" \
+    --old-bindir="${PG_OLD_BIN}" --new-bindir="${PG_NEW_BIN}" \
+    --old-datadir="${PG_OLD_DATA}" --new-datadir="${PG_NEW_STAGING}" \
+    --username=postgres --socketdir="${PG_UPGRADE_SOCKET}" --jobs="$(nproc)" --link --retain "$@") \
+    >>"${PG_MIGRATION_LOGS}/pg_upgrade.log" 2>&1 || status=$?
+  if [ -d "${PG_NEW_STAGING}/pg_upgrade_output.d" ]; then
+    cp -r "${PG_NEW_STAGING}/pg_upgrade_output.d/." "${PG_MIGRATION_LOGS}/"
+    rm -rf "${PG_NEW_STAGING}/pg_upgrade_output.d"
+  fi
+  return "${status}"
+}
+
+# Deletes the old cluster. With link mode its data files are shared with the new cluster, deleting them only removes
+# the second name of each file. PG_VERSION goes last, so an interrupted deletion is found and finished on the next start.
+delete_legacy_cluster() {
+  mig_log "Deleting the PostgreSQL ${PG_OLD_MAJOR} cluster in ${PG_OLD_DATA}"
+  if [ "${PG_OLD_DATA}" = "${PG_ROOT}" ]; then
+    root_cluster_entries ! -name PG_VERSION -exec rm -rf {} +
+    rm -f "${PG_ROOT}/PG_VERSION"
+  else
+    find "${PG_OLD_DATA}" -mindepth 1 -maxdepth 1 ! -name PG_VERSION -exec rm -rf {} +
+    rm -rf "${PG_ROOT:?}/${PG_OLD_MAJOR}"
+  fi
+}
 
 # Called by entrypoint.sh before every start outside of DEV_MODE
 migrate_if_needed() {

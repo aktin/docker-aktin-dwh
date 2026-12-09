@@ -4,18 +4,6 @@ set -e
 # shellcheck source=migrate.sh
 . /usr/local/lib/aktin/migrate.sh
 
-# Maintenance commands for the PostgreSQL migration, e.g. docker compose run --rm database rollback-legacy
-case "${1:-}" in
-    rollback-legacy)
-        rollback_to_legacy
-        exit 0
-        ;;
-    remove-legacy)
-        remove_legacy
-        exit 0
-        ;;
-esac
-
 if [ "${DEV_MODE:-false}" = "true" ]; then
     # Outside of the volume at /var/lib/postgresql, so the test cluster stays inside the container
     export PGDATA=/var/lib/postgresql-test

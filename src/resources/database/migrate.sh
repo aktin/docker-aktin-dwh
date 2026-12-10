@@ -60,16 +60,6 @@ get_cluster_versions() {
   done | sort -rn
 }
 
-get_highest_deprecated_cluster_version() {
-  local major
-  for major in $(get_cluster_versions); do
-    if [ "${major}" -lt "${PG_MAJOR}" ]; then
-      echo "${major}"
-      return 0
-    fi
-  done
-}
-
 find_legacy_cluster() {
   PG_OLD_MAJOR=""
   PG_OLD_BIN=""
@@ -78,7 +68,7 @@ find_legacy_cluster() {
     PG_OLD_MAJOR="$(tr -d '[:space:]' <"${PG_ROOT}/PG_VERSION")"
     PG_OLD_DATA="${PG_ROOT}"
   else
-    PG_OLD_MAJOR="$(get_highest_deprecated_cluster_version)"
+    PG_OLD_MAJOR="$(get_cluster_versions | awk -v m="${PG_MAJOR}" '$1<m{print;exit}')"
     if [ -n "${PG_OLD_MAJOR}" ]; then
       PG_OLD_DATA="$(cluster_dir "${PG_OLD_MAJOR}")"
     fi
@@ -93,10 +83,6 @@ require_legacy_binaries() {
     mig_fail "the volume holds a PostgreSQL ${PG_OLD_MAJOR} cluster. This image upgrades only from PostgreSQL" \
       "$(echo "${PG_LEGACY_MAJORS}" | xargs | sed 's/ /, /g') to ${PG_MAJOR}. Nothing was changed."
   fi
-}
-
-root_cluster_entries() {
-  find "${PG_ROOT}" -mindepth 1 -maxdepth 1 -regextype posix-extended ! -regex '.*/[0-9]+' ! -name lost+found "$@"
 }
 
 link_started() {
@@ -129,11 +115,6 @@ psql_migrate() {
   as_postgres "${PG_NEW_BIN}/psql" -X -v ON_ERROR_STOP=1 "${PG_CONN[@]}" "$@"
 }
 
-query() {
-  local db="$1" sql="$2"
-  psql_migrate -A -t -d "${db}" -c "${sql}"
-}
-
 run_pg_upgrade() {
   local status=0
   (cd "${PG_MIGRATION_LOGS}" && as_postgres "${PG_NEW_BIN}/pg_upgrade" \
@@ -163,7 +144,7 @@ create_new_cluster() {
   local locale encoding collate ctype checksums checksum_option
   mig_log "Reading the settings of the PostgreSQL ${PG_OLD_MAJOR} cluster"
   start_server "${PG_OLD_BIN}" "${PG_OLD_DATA}" "${PG_MIGRATION_LOGS}/postgresql-${PG_OLD_MAJOR}.log"
-  locale="$(query postgres \
+  locale="$(psql_migrate -A -t -d postgres -c \
     "SELECT pg_encoding_to_char(encoding), datcollate, datctype FROM pg_database WHERE datname = 'template1'")"
   IFS='|' read -r encoding collate ctype <<<"${locale}"
   stop_server "${PG_OLD_BIN}" "${PG_OLD_DATA}"
@@ -227,7 +208,8 @@ upgrade_legacy_cluster() (
 delete_legacy_cluster() {
   mig_log "Deleting the PostgreSQL ${PG_OLD_MAJOR} cluster in ${PG_OLD_DATA}"
   if [ "${PG_OLD_DATA}" = "${PG_ROOT}" ]; then
-    root_cluster_entries ! -name PG_VERSION -exec rm -rf {} +
+    find "${PG_ROOT}" -mindepth 1 -maxdepth 1 -regextype posix-extended ! -regex '.*/[0-9]+' \
+      ! -name lost+found ! -name PG_VERSION -exec rm -rf {} +
     rm -f "${PG_ROOT}/PG_VERSION"
   else
     find "${PG_OLD_DATA}" -mindepth 1 -maxdepth 1 ! -name PG_VERSION -exec rm -rf {} +

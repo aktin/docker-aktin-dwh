@@ -1,7 +1,6 @@
 #!/bin/bash
 set -e
 
-# shellcheck source=migrate.sh
 . /usr/local/lib/aktin/migrate.sh
 
 if [ "${DEV_MODE:-false}" = "true" ]; then

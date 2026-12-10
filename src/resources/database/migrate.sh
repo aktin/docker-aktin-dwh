@@ -1,6 +1,7 @@
 #!/bin/bash
 #--------------------------------------
 # Script Name:  migrate.sh
+# Authors:      whoy@ukaachen.de
 # Purpose:      Upgrades the database volume from an older PostgreSQL major version to ${PG_MAJOR} with pg_upgrade --link.
 #               Sourced by entrypoint.sh, which runs as root. The image holds the server binaries of every version in
 #               ${PG_LEGACY_MAJORS}; the version of the volume is read from its PG_VERSION file, so a volume that skipped

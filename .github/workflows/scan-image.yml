@@ -9,13 +9,64 @@ permissions:
   contents: read
 
 jobs:
+  # Reads the moving tag X.Y-latest and whether all three images have it.
+  # Between a raise of DWH_GITHUB_TAG and its release they do not, the scan
+  # is skipped then.
+  moving-tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      tag: ${{ steps.read.outputs.tag }}
+      exists: ${{ steps.read.outputs.exists }}
+    steps:
+      - name: Checkout versions file
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: src/resources/versions
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Read the moving tag and check that it exists
+        id: read
+        run: |
+          set -euo pipefail
+          . src/resources/versions
+          tag="${DWH_GITHUB_TAG}-latest"
+          exists=true
+          for service in database wildfly httpd; do
+            image="ghcr.io/aktin/notaufnahme-dwh-${service}:${tag}"
+            if output="$(docker buildx imagetools inspect "$image" 2>&1)"; then
+              continue
+            elif grep -qiE 'not found|MANIFEST_UNKNOWN' <<< "$output"; then
+              echo "::notice::${image} does not exist yet, the release of ${DWH_GITHUB_TAG} creates it"
+              exists=false
+            else
+              echo "::error::Could not inspect ${image}: ${output}"
+              exit 1
+            fi
+          done
+          {
+            echo "tag=${tag}"
+            echo "exists=${exists}"
+          } >> "$GITHUB_OUTPUT"
+
+  # Scans the images behind the moving tag, which the sites run
   scan:
+    needs: moving-tag
+    if: needs.moving-tag.outputs.exists == 'true'
     permissions:
       contents: read
       security-events: write
     uses: aktin/aktin-github-scripts/.github/workflows/scan-image.yml@main
     with:
       images: >-
-        ["ghcr.io/aktin/notaufnahme-dwh-database:latest",
-        "ghcr.io/aktin/notaufnahme-dwh-wildfly:latest",
-        "ghcr.io/aktin/notaufnahme-dwh-httpd:latest"]
+        ["ghcr.io/aktin/notaufnahme-dwh-database:${{ needs.moving-tag.outputs.tag }}",
+        "ghcr.io/aktin/notaufnahme-dwh-wildfly:${{ needs.moving-tag.outputs.tag }}",
+        "ghcr.io/aktin/notaufnahme-dwh-httpd:${{ needs.moving-tag.outputs.tag }}"]

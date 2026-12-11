@@ -21,15 +21,13 @@ readonly ALL_SERVICES=("database" "wildfly" "httpd")
 CLEANUP=false
 FORCE_REBUILD=false
 USE_MAIN=false
-CREATE_LATEST=false
 SERVICES=()
 
 usage() {
-  echo "Usage: $0 [--cleanup] [--force-rebuild] [--use-main-branch] [--create-latest] [--service <name>]..." >&2
+  echo "Usage: $0 [--cleanup] [--force-rebuild] [--use-main-branch] [--service <name>]..." >&2
   echo "  --cleanup          Optional: Remove build files and downloads after image creation" >&2
   echo "  --force-rebuild    Optional: Force a complete image recreation" >&2
   echo "  --use-main-branch  Optional: Download the current main branch from the git repositories instead of the specific release versions" >&2
-  echo "  --create-latest    Optional: Create additional containers tagged as 'latest'" >&2
   echo "  --service <name>   Optional: Build only this image (${ALL_SERVICES[*]}), repeatable. Default builds all" >&2
   exit 1
 }
@@ -46,10 +44,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --use-main-branch)
       USE_MAIN=true
-      shift
-      ;;
-    --create-latest)
-      CREATE_LATEST=true
       shift
       ;;
     --service)
@@ -367,10 +361,14 @@ prepare_docker_compose() {
     sed -i '/- \.\/debug\/cda:/d' "${prod_compose}"
     sed -i '/- \.\/debug\/report-temp:/d' "${prod_compose}"
     sed -i '/BROKER_API_KEY:/d' "${prod_compose}"
+    # Sites follow the moving tag of the DWH version, so they get the nightly rebuilds with security updates of the base images
+    sed -i 's/\(_CONTAINER_VERSION:-[^}]*\)-docker[0-9]\+}/\1-latest}/' "${prod_compose}"
   }
 
   create_dev_compose
   create_prod_compose
+  # compose.dev.yml starts the locally built images
+  sed -i '/pull_policy:/d' "${dev_compose}"
 }
 
 cleanup_old_docker_images() {
@@ -412,17 +410,6 @@ build_docker_images() {
   # Without the default provenance attestation BuildKit creates a single image manifest instead of a manifest list,
   # whose untagged child manifests could be deleted from GHCR independently of the tag
   BUILDX_NO_DEFAULT_ATTESTATIONS=1 BUILD_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ") docker compose -f compose.dev.yml build --pull ${BUILD_ARGS} "${SERVICES[@]}"
-
-  # Create latest tagged images if requested
-  if [ "${CREATE_LATEST}" = true ]; then
-    echo "Creating latest tagged images..."
-    for service in "${SERVICES[@]}"; do
-      local versioned_tag
-      versioned_tag="$(docker compose -f compose.dev.yml config --images | grep "^${IMAGE_NAMESPACE}-${service}:")"
-      local latest_tag="${IMAGE_NAMESPACE}-${service}:latest"
-      docker tag "${versioned_tag}" "${latest_tag}"
-    done
-  fi
 
   cd "${cwd}"
   if [[ "${CLEANUP}" == true ]]; then

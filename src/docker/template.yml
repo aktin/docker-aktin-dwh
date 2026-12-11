@@ -1,6 +1,6 @@
 # --------------------------------------
 # Script Name:  compose.yml
-# Author:       shuening@ukaachen.de, skurka@ukaachen.de, akombeiz@ukaachen.de, hheidemeyer@ukaachen.de
+# Author:       shuening@ukaachen.de, skurka@ukaachen.de, akombeiz@ukaachen.de, hheidemeyer@ukaachen.de, whoy@ukaachen.de
 # Purpose:      Defines AKTIN emergency department system services:
 #               - PostgreSQL database with i2b2/AKTIN schema
 #               - WildFly application server
@@ -31,13 +31,13 @@ services:
     secrets:
       - postgres_password
     volumes:
-      - pg_data:/var/lib/postgresql/data
+      - pg_data:/var/lib/postgresql
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres && psql -U postgres -d aktin -c \"SELECT 1 FROM information_schema.schemata WHERE schema_name = 'aktin'\"" ]
       interval: 30s
       timeout: 10s
       retries: 10
-      start_period: 120s
+      start_period: 600s
   wildfly:
     image: __IMAGE_NAMESPACE__-wildfly:${WILDFLY_CONTAINER_VERSION:-__DWH_GITHUB_TAG__-docker__WILDFLY_CONTAINER_REVISION__}
     security_opt:

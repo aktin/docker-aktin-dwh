@@ -1,7 +1,7 @@
 #!/bin/bash
 #--------------------------------------
 # Script Name:  build.sh
-# Author:       shuening@ukaachen.de, skurka@ukaachen.de, akombeiz@ukaachen.de, hheidemeyer@ukaachen.de
+# Author:       shuening@ukaachen.de, skurka@ukaachen.de, akombeiz@ukaachen.de, hheidemeyer@ukaachen.de,  whoy@ukaachen.de
 # Purpose:      Automates the build process for AKTIN emergency department system containers. Downloads required artifacts, prepares container
 #               environments for PostgreSQL, WildFly and Apache2, and builds Docker images for deployment.
 #--------------------------------------
@@ -223,10 +223,12 @@ prepare_postgresql_docker(){
   cp "${DIR_RESOURCES}/database/update_wildfly_host.sql" "${sql_target_dir}"
   generate_init_sql
   cp "${DIR_RESOURCES}/database/entrypoint.sh" "${build_dir}/entrypoint.sh"
+  cp "${DIR_RESOURCES}/database/migrate.sh" "${build_dir}/migrate.sh"
   cp "${DIR_RESOURCES}/database/i2b2_test_fixture.sql" "${sql_target_dir}/"
   cp "${DIR_RESOURCES}/database/init-test-database.sh" "${build_dir}/init-test-database.sh"
 
   sed -e "s|__POSTGRESQL_VERSION__|${POSTGRESQL_VERSION}|g" \
+      -e "s|__POSTGRESQL_LEGACY_VERSIONS__|${POSTGRESQL_LEGACY_VERSIONS}|g" \
       -e "s|__DWH_GITHUB_TAG__|${DWH_GITHUB_TAG}|g" \
       -e "s|__DATABASE_CONTAINER_REVISION__|${DATABASE_CONTAINER_REVISION}|g" \
       "${DIR_DOCKER}/database/Dockerfile" > "${build_dir}/Dockerfile"

@@ -189,7 +189,7 @@ echo "BROKER_API_KEY=<your-api-key>" > .env
 docker compose -f compose.dev.yml up -d
 ```
 
-`compose.dev.yml` starts WildFly in development mode (`DEV_MODE=true`). In development mode WildFly uses a customized configuration file with logging of CDA imports and rscript executions and needs `BROKER_API_KEY`. The database starts in development mode only when `.env` holds `DEV_MODE=true`. It then uses a separate test cluster with test patients and leaves the data volume untouched. The test cluster lives inside the container, not in a volume, and is lost when the container is recreated. In development mode WildFly connects to the AKTIN test broker, and `compose.dev.yml` mounts `debug/cda` and `debug/report-temp` from the build folder into WildFly.
+`compose.dev.yml` starts WildFly in development mode (`DEV_MODE=true`). In development mode WildFly uses a customized configuration file with logging of CDA imports and rscript executions and needs `BROKER_API_KEY`. The database starts in development mode only when `.env` holds `DEV_MODE=true`. It then uses a separate test cluster with test patients and leaves the data volume untouched. The test cluster lives inside the container in `/var/lib/postgresql-test`, not in a volume, and is lost when the container is recreated. In development mode WildFly connects to the AKTIN test broker, and `compose.dev.yml` mounts `debug/cda` and `debug/report-temp` from the build folder into WildFly.
 
 ## Commits and releases
 
@@ -231,7 +231,7 @@ The shared data file guard allows `src/resources/database/` in this repository b
 
 * Image: `notaufnahme-dwh-database`
 * Provides preconfigured database environment for i2b2 and AKTIN
-* Volume mounted at `/var/lib/postgresql/data`
+* Volume mounted at `/var/lib/postgresql`, the cluster lives in `<PostgreSQL version>/docker` inside it, for example `18/docker`
 
 ### WildFly Application Server (wildfly)
 

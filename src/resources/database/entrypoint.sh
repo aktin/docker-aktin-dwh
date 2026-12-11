@@ -1,9 +1,14 @@
 #!/bin/bash
 set -e
 
+. /usr/local/lib/aktin/migrate.sh
+
 if [ "${DEV_MODE:-false}" = "true" ]; then
-    export PGDATA=/var/lib/postgresql/test-data
+    # Outside of the volume at /var/lib/postgresql, so the test cluster stays inside the container
+    export PGDATA=/var/lib/postgresql-test
     echo "PostgreSQL test mode: using separate cluster in ${PGDATA}"
+else
+    migrate_if_needed
 fi
 
 if [ -f "$PGDATA/PG_VERSION" ]; then

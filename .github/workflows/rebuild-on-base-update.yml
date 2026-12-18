@@ -83,7 +83,8 @@ jobs:
       build-command: |
         export JAVA_HOME="$JAVA_HOME_11_X64"
         export PATH="$JAVA_HOME/bin:$PATH"
-        ./src/build.sh --create-latest ${{ needs.gate.outputs.build_args }}
+        ./src/build.sh ${{ needs.gate.outputs.build_args }}
       images: ${{ needs.gate.outputs.images }}
+      latest: true
       cache-path: src/downloads/
       cache-key-files: src/resources/versions

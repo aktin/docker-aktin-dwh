@@ -2,8 +2,8 @@
 #--------------------------------------
 # Script Name:  entrypoint.sh
 # Author:       akombeiz@ukaachen.de, hheidemeyer@ukaachen.de
-# Purpose:      Configures which aktin.properties to use for the AKTIN Data Warehouse
-#               and repairs mounted Docker volume permissions before starting WildFly
+# Purpose:      Configures which aktin.properties to use for the AKTIN Data Warehouse,
+#               adds mounted certificates to the Java truststore and repairs mounted Docker volume permissions before starting WildFly
 #--------------------------------------
 
 set -euo pipefail
@@ -20,9 +20,35 @@ AKTIN_CONFIG_DIR="/etc/aktin/"
 AKTIN_DATA_DIR="/var/lib/aktin/"
 DEFAULT_AKTIN_SCRIPTS_DIR="/usr/share/aktin/"
 
+CERT_DIR="/certs"
+TRUSTSTORE="/etc/ssl/certs/java/cacerts"
+TRUSTSTORE_PASSWORD="changeit"
+
 configure_timezone() {
   ln -snf "/usr/share/zoneinfo/${TZ}" /etc/localtime
   echo "${TZ}" > /etc/timezone
+}
+
+# Add the certificates mounted by the site to the Java truststore. The file name without its extension becomes the alias
+import_certificates() {
+  local cert alias_name output
+  # Start from the truststore of the image on every run, so replaced and removed certificates do not stay trusted after a restart
+  if [ ! -f "${TRUSTSTORE}.orig" ]; then
+    cp -p "${TRUSTSTORE}" "${TRUSTSTORE}.orig"
+  fi
+  cp -p "${TRUSTSTORE}.orig" "${TRUSTSTORE}"
+
+  for cert in "${CERT_DIR}"/*.crt "${CERT_DIR}"/*.cer "${CERT_DIR}"/*.pem; do
+    [ -f "${cert}" ] || continue
+    alias_name="$(basename "${cert%.*}")"
+    # A broken certificate must not keep the DWH from starting, so it is reported and skipped
+    if output="$(keytool -importcert -noprompt -trustcacerts -alias "${alias_name}" -file "${cert}" -cacerts -storepass "${TRUSTSTORE_PASSWORD}" 2>&1)" \
+      && keytool -list -alias "${alias_name}" -cacerts -storepass "${TRUSTSTORE_PASSWORD}" >/dev/null 2>&1; then
+      echo "Added certificate ${cert} to the Java truststore with alias ${alias_name}"
+    else
+      echo "Error: Could not add certificate ${cert} to the Java truststore: ${output}" >&2
+    fi
+  done
 }
 
 configure_properties() {
@@ -50,6 +76,7 @@ repair_permissions() {
 
 if [ "$(id -u)" = "0" ]; then
   configure_timezone
+  import_certificates
   configure_properties
   install_import_scripts
   repair_permissions

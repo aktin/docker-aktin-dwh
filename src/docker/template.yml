@@ -61,6 +61,7 @@ services:
     volumes:
       - aktin_config:/etc/aktin
       - aktin_data:/var/lib/aktin
+      - ./certs:/certs:ro
       - ./debug/cda:/var/lib/aktin/cda-debug
       - ./debug/report-temp:/var/tmp/report-temp
     depends_on:

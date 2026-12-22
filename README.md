@@ -33,6 +33,25 @@ The system will be available at `http://localhost` once all containers have star
 
 To update, run `docker compose up -d` again. It pulls the current images of the tags in `compose.yml` and recreates the containers whose image changed.
 
+### Trusting Additional Certificates
+
+If WildFly has to connect to a server whose certificate was issued by an internal CA, add the certificate to the Java truststore of the container:
+
+1. Copy the certificate into the folder `certs` next to `compose.yml`. The file must end in `.crt`, `.cer` or `.pem` and contain a single certificate, put each certificate of a chain into its own file. The file name without its extension becomes the alias, for example `hospital-ca` for `certs/hospital-ca.crt`.
+
+2. Restart WildFly:
+```bash
+docker compose restart wildfly
+```
+
+3. Check that the certificate was added:
+```bash
+docker compose logs wildfly | grep truststore
+docker compose exec wildfly keytool -list -cacerts -storepass changeit -alias hospital-ca
+```
+
+The truststore is rebuilt from the folder `certs` on every start of the container. To replace or remove a certificate, change the file and restart WildFly.
+
 ### Running Multiple AKTIN Instances on the same Server
 
 To run multiple AKTIN instances on the same server, place instances of `compose.yml` in separate folders and assign unique ports per instance (`HTTP_PORT`). Docker Compose will automatically use the folder name as the project name, isolating container names, networks, and volumes. You can configure the individual instances using `.env` files:
@@ -239,6 +258,7 @@ The shared data file guard allows `src/resources/database/` in this repository b
 * Java application server with i2b2 and AKTIN components
 * Includes Python and R data processing capabilities
 * Volumes mounted at `/etc/aktin` and `/var/lib/aktin`
+* Certificates in the folder `certs` are added to the Java truststore on every start, see [Trusting Additional Certificates](#trusting-additional-certificates)
 
 ### Apache Web Server (httpd)
 
